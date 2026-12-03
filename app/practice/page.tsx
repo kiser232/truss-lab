@@ -2,6 +2,7 @@
 
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { modelCost } from "@/lib/analyze";
+import { failureStories } from "@/lib/failure-copy";
 import { gradeMission } from "@/lib/grade";
 import { CONTEST_MATERIALS, LAB_MATERIALS } from "@/lib/materials";
 import { blankMissionModel, exampleModel, MISSIONS, openDeckLinks } from "@/lib/missions";
@@ -164,9 +165,20 @@ export default function PracticePage() {
             </button>
           </div>
           {mineGrade && tab === "mine" ? (
-            <p style={{ fontWeight: 800, color: mineGrade.passed ? "#157a3a" : "#be123c" }}>
-              {mineGrade.title} · {mineGrade.reason}
-            </p>
+            mineGrade.title === "파괴" && analysis ? (
+              <div>
+                {(failureStories(analysis).length > 0
+                  ? failureStories(analysis)
+                  : ["부재가 파괴되었습니다. 걸린 힘이 재료가 버틸 수 있는 한도를 넘었습니다."]
+                ).map((text) => (
+                  <p key={text} style={{ fontWeight: 700, color: "#9f1239", lineHeight: 1.5 }}>{text}</p>
+                ))}
+              </div>
+            ) : (
+              <p style={{ fontWeight: 800, color: mineGrade.passed ? "#157a3a" : "#be123c" }}>
+                {mineGrade.title} · {mineGrade.reason}
+              </p>
+            )
           ) : null}
         </aside>
 

@@ -7,6 +7,7 @@ import { signed } from "@/lib/format";
 import { canTurn, supportAngle } from "@/lib/support";
 import { clampZoom, quantize, snapStep } from "@/lib/view";
 import type { Analysis, Load, Model, SupportType } from "@/lib/types";
+import { BrokenMember } from "./broken-member";
 import { ZoomBar } from "./zoom-bar";
 
 export const PAD = 54;
@@ -845,17 +846,20 @@ export function TrussBoard({
               {aimed ? (
                 <line x1={as.sx} y1={as.sy} x2={bs.sx} y2={bs.sy} stroke="#ffe14a" strokeWidth="10" strokeLinecap="round" filter="url(#hover-neon)" />
               ) : null}
-              <line
-                x1={as.sx}
-                y1={as.sy}
-                x2={bs.sx}
-                y2={bs.sy}
-                stroke={color}
-                strokeWidth={force?.over ? 7 : 4.5}
-                strokeLinecap="round"
-                strokeDasharray={force?.over ? "7 6" : undefined}
-              />
-              {force && force.mode !== "zero" && analysis && analysis.status !== "unstable" ? (
+              {force?.over ? (
+                <BrokenMember x1={as.sx} y1={as.sy} x2={bs.sx} y2={bs.sy} />
+              ) : (
+                <line
+                  x1={as.sx}
+                  y1={as.sy}
+                  x2={bs.sx}
+                  y2={bs.sy}
+                  stroke={color}
+                  strokeWidth={4.5}
+                  strokeLinecap="round"
+                />
+              )}
+              {force && !force.over && force.mode !== "zero" && analysis && analysis.status !== "unstable" ? (
                 <text
                   x={mid.x + ox}
                   y={mid.y + oy}

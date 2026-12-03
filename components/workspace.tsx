@@ -7,6 +7,7 @@ import { compressionAllow } from "@/lib/materials";
 import { rotateSupport } from "@/lib/support";
 import { quantize } from "@/lib/view";
 import type { Analysis, Load, Material, Model, Node, Support, SupportType } from "@/lib/types";
+import { EmptyCanvasHint } from "./lab-tutorial";
 import { SpaceBoard } from "./space-board";
 import { LIMIT, TrussBoard, type Hit, type WorldPoint } from "./truss-board";
 
@@ -660,7 +661,7 @@ export function Workspace({
   return (
     <div>
       {!readOnly ? (
-        <div className="row-tools" style={{ marginBottom: 10 }}>
+        <div className="row-tools" data-tour="tools" style={{ marginBottom: 10 }}>
           {onSpace ? (
             <span className="segmented">
               <button type="button" className={!space ? "on" : ""} onClick={() => { onSpace(false); if (tool === "ball" || tool === "slot") setTool("pin"); }}>평면</button>
@@ -668,7 +669,7 @@ export function Workspace({
             </span>
           ) : null}
           {activeTools.map((item) => (
-            <button key={item} type="button" className={`tool ${tool === item ? "on" : ""}`} onClick={() => { setTool(item); setPending(null); }}>
+            <button key={item} type="button" data-tour={`tool-${item}`} className={`tool ${tool === item ? "on" : ""}`} onClick={() => { setTool(item); setPending(null); }}>
               {TOOL_LABEL[item]}
             </button>
           ))}
@@ -726,7 +727,7 @@ export function Workspace({
           ) : null}
           {axisPick ? <span className="note">대칭축이 될 세로선을 판에서 누르세요.</span> : null}
           {tool === "load" ? (
-            <span className="coord-field">
+            <span className="coord-field" data-tour="load-fields">
               <span>하중</span>
               <input aria-label="가로 하중" placeholder="가로" inputMode="decimal" value={loadInput.fx} onChange={(event) => setLoadInput({ ...loadInput, fx: event.target.value })} />
               <input aria-label="아래 하중" placeholder="아래" inputMode="decimal" value={loadInput.down} onChange={(event) => setLoadInput({ ...loadInput, down: event.target.value })} />
@@ -736,6 +737,8 @@ export function Workspace({
         </div>
       ) : null}
 
+      <div data-tour="canvas" style={{ position: "relative" }}>
+      {model.nodes.length === 0 && !readOnly && !space ? <EmptyCanvasHint /> : null}
       {space ? (
         <SpaceBoard
           model={model}
@@ -776,6 +779,7 @@ export function Workspace({
           onAxis={readOnly || space ? undefined : mirrorGroup}
         />
       )}
+      </div>
 
       {showCost && costRows.length > 0 ? (
         <div className="chips" style={{ marginTop: 8 }}>

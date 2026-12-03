@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { analyze } from "@/lib/analyze";
 import { LAB_MATERIALS } from "@/lib/materials";
 import { bridgeTruss } from "@/lib/shape";
 import { TRIPOD } from "@/lib/space";
 import type { Model } from "@/lib/types";
+import { CoachNote, LabTutorial, tutorialSeen } from "@/components/lab-tutorial";
 import { SolutionPanel } from "@/components/solution-panel";
 import { Workspace } from "@/components/workspace";
 
@@ -34,7 +35,12 @@ export default function LabPage() {
   const [space, setSpace] = useState(false);
   const [step, setStep] = useState<number | null>(null);
   const [kit, setKit] = useState({ panels: "4", spacing: "2", rise: "2" });
+  const [tour, setTour] = useState(false);
+  const [tourRun, setTourRun] = useState(0);
   const analysis = useMemo(() => analyze(model), [model]);
+  useEffect(() => {
+    if (!tutorialSeen()) setTour(true);
+  }, []);
   const focus = step !== null ? analysis.steps[step] : undefined;
 
   return (
@@ -53,6 +59,9 @@ export default function LabPage() {
           </button>
           <button type="button" className="ghost" onClick={() => { setModel(EMPTY); setStep(null); }}>
             비우기
+          </button>
+          <button type="button" className="quiet-btn" onClick={() => { setTourRun((run) => run + 1); setTour(true); }}>
+            ? 사용법
           </button>
         </div>
       </div>
@@ -85,6 +94,7 @@ export default function LabPage() {
           </button>
         ))}
       </div>
+      <CoachNote model={model} analysis={analysis} />
       <div className="lab-grid">
         <Workspace
           key={space ? "space" : "plane"}
@@ -113,6 +123,18 @@ export default function LabPage() {
         .lab-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
         @media (max-width: 980px) { .lab-grid { grid-template-columns: 1fr; } }
       `}</style>
+      <LabTutorial
+        key={tourRun}
+        model={model}
+        open={tour}
+        looked={step !== null}
+        onOpenChange={setTour}
+        onExample={() => {
+          setSpace(false);
+          setModel(HOUSE);
+          setStep(null);
+        }}
+      />
       <p className="note" style={{ marginTop: 8 }}>
         좌표에 x, y를 넣고 넣기를 누르면 절점이 생깁니다. 직선 위의 절점을 가로질러 부재를 이으면 AB, BC처럼 나뉩니다. 하중은 가로·아래 칸에 숫자를 넣고 절점을 누릅니다. 프랫·하우·와렌은 칸, 간격, 높이로 만듭니다. 풀이 항목을 누르면 그 단계의 힘 화살표가 나옵니다.
       </p>

@@ -9,6 +9,7 @@ import type { Analysis, Model, SupportType } from "@/lib/types";
 import { canTurn, supportAngle } from "@/lib/support";
 import type { Hit } from "./truss-board";
 import { RotateChip, VIEW_H, VIEW_W } from "./truss-board";
+import { BrokenMember } from "./broken-member";
 import { ZoomBar } from "./zoom-bar";
 
 const SCALE = 42;
@@ -351,8 +352,12 @@ export function SpaceBoard({
           const dim = Boolean(focusMemberIds?.length) && !focusMemberIds?.includes(member.id);
           return (
             <g key={member.id} opacity={dim ? 0.28 : 1}>
-              <line x1={p.sx} y1={p.sy} x2={q.sx} y2={q.sy} stroke={color} strokeWidth={force?.over ? 7 : 4.5} strokeLinecap="round" />
-              {showForces && force && force.mode !== "zero" ? (
+              {force?.over ? (
+                <BrokenMember x1={p.sx} y1={p.sy} x2={q.sx} y2={q.sy} />
+              ) : (
+                <line x1={p.sx} y1={p.sy} x2={q.sx} y2={q.sy} stroke={color} strokeWidth={4.5} strokeLinecap="round" />
+              )}
+              {showForces && force && !force.over && force.mode !== "zero" ? (
                 <text x={(p.sx + q.sx) / 2} y={(p.sy + q.sy) / 2 - 8} textAnchor="middle" fontSize="12" fontWeight="800" fill={color} stroke="white" strokeWidth="4" paintOrder="stroke">
                   {signed(force.axial)}
                 </text>

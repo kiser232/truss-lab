@@ -1,3 +1,4 @@
+import { failureStories } from "@/lib/failure-copy";
 import { fmt, letter, signed } from "@/lib/format";
 import type { Analysis, EnvelopeBar, SolutionStep } from "@/lib/types";
 
@@ -37,7 +38,7 @@ export function SolutionPanel({
 }) {
   if (!analysis || analysis.status === "empty" || analysis.status === "invalid") {
     return (
-      <aside className="panel solution">
+      <aside className="panel solution" data-tour="results">
         <div className="badge">풀이</div>
         <p className="note" style={{ marginTop: 12 }}>
           {analysis?.message || placeholder}
@@ -52,7 +53,7 @@ export function SolutionPanel({
     analysis.status === "ok" ? "ok" : analysis.status === "overstressed" ? "bad" : "warn";
 
   return (
-    <aside className="panel solution">
+    <aside className="panel solution" data-tour="results">
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
         {kicker ? <span className="badge">{kicker}</span> : null}
         <span className={`badge ${badgeClass}`}>{analysis.status === "ok" ? "견딤" : analysis.status === "overstressed" ? "파괴" : analysis.message}</span>
@@ -66,15 +67,17 @@ export function SolutionPanel({
           재료비 {fmt(cost)} <span style={{ color: "#7b8798", fontWeight: 700 }}>/ {budget}</span>
         </p>
       ) : null}
-      <p className="note" style={{ margin: "8px 0 0" }}>
-        {[
-          analysis.method === "joints" ? "절점법" : analysis.method === "stiffness" ? "EA 분담" : "",
-          caseLabel,
-          analysis.status === "overstressed" ? analysis.message : "",
-        ]
-          .filter(Boolean)
-          .join(" · ")}
-      </p>
+      {analysis.status === "overstressed" ? (
+        <div>
+          {failureStories(analysis).map((text) => (
+            <p key={text} className="note" style={{ margin: "8px 0 0" }}>{text}</p>
+          ))}
+        </div>
+      ) : (
+        <p className="note" style={{ margin: "8px 0 0" }}>
+          {[analysis.method === "joints" ? "절점법" : analysis.method === "stiffness" ? "EA 분담" : "", caseLabel].filter(Boolean).join(" · ")}
+        </p>
+      )}
 
       {envelope && envelope.length > 0 ? (
         <div className="chips" aria-label="포락">
@@ -84,10 +87,7 @@ export function SolutionPanel({
             const tone = mode === "양" ? "zero" : mode === "인" ? "tension" : mode === "압" ? "compression" : "zero";
             return (
               <span key={bar.memberId} className={`chip ${tone}`}>
-                {bar.name}{" "}
-                {varied ? `${signed(bar.min)}~${signed(bar.max)}` : signed(bar.max === 0 ? bar.min : bar.worst)}{" "}
-                {mode}
-                {bar.over ? " !" : ""}
+                {bar.over ? `${bar.name} 파괴` : `${bar.name} ${varied ? `${signed(bar.min)}~${signed(bar.max)}` : signed(bar.max === 0 ? bar.min : bar.worst)} ${mode}`}
               </span>
             );
           })}
@@ -95,9 +95,8 @@ export function SolutionPanel({
       ) : (
         <div className="chips">
           {analysis.forces.map((force) => (
-            <span key={force.memberId} className={`chip ${force.mode}`} title={typeof force.angle === "number" ? `가로축과의 기울기 ${force.angle}°. 0°는 수평, 90°는 수직입니다.` : undefined}>
-              {force.name} {force.mode === "zero" ? "0" : signed(force.axial)} {word(force.mode)}
-              {typeof force.angle === "number" ? ` · ${force.angle}°` : ""}
+            <span key={force.memberId} className={`chip ${force.over ? "compression" : force.mode}`} title={typeof force.angle === "number" ? `가로축과의 기울기 ${force.angle}°. 0°는 수평, 90°는 수직입니다.` : undefined}>
+              {force.over ? `${force.name} 파괴` : `${force.name} ${force.mode === "zero" ? "0" : signed(force.axial)} ${word(force.mode)}${typeof force.angle === "number" ? ` · ${force.angle}°` : ""}`}
             </span>
           ))}
         </div>
