@@ -23,13 +23,13 @@ const STEPS: Step[] = [
   {
     title: "절점 만들기",
     body: (verb) => `절점 버튼을 누른 뒤, 판의 빈 칸을 ${verb}하면 점이 생깁니다. 두 개 이상 찍어 주세요.`,
-    targets: ["tool-node"],
+    targets: ["tool-node", "canvas"],
     done: (before, after) => after.nodes.length > before.nodes.length && after.nodes.length >= 2,
   },
   {
     title: "부재로 잇기",
     body: (verb) => `부재 버튼을 누르고, 이을 절점을 하나씩 ${verb}하세요. 세 점을 모두 이으면 삼각형이 됩니다.`,
-    targets: ["tool-member"],
+    targets: ["tool-member", "canvas"],
     done: (before, after) => after.members.length > before.members.length && after.members.length >= 3,
   },
   {
@@ -157,32 +157,23 @@ export function LabTutorial({
 }) {
   const verb = useVerb();
   const [index, setIndex] = useState(0);
-  const [before, setBefore] = useState(model);
-  const [box, setBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const [marks, setMarks] = useState<{ index: number; rects: Array<{ left: number; top: number; width: number; height: number }> }>({ index: -1, rects: [] });
   const lookedAtStep = useRef(looked);
-  const advancing = useRef(false);
+  const indexRef = useRef(index);
+  const snap = useRef<{ index: number; model: Model }>({ index: -1, model });
+  if (snap.current.index !== index) snap.current = { index, model };
+  indexRef.current = index;
   const step = STEPS[index];
-
-  useEffect(() => {
-    if (!open) return;
-    setBefore(model);
-  }, [open, index]);
 
   useEffect(() => {
     lookedAtStep.current = looked;
   }, [index, open]);
 
   useEffect(() => {
-    advancing.current = false;
-  }, [index]);
-
-  useEffect(() => {
-    if (!open || advancing.current || !step.done(before, model)) return;
-    if (index >= STEPS.length - 1) return;
-    advancing.current = true;
-    setBefore(model);
-    setIndex((current) => Math.min(STEPS.length - 1, current + 1));
-  }, [model, open, index, before, step]);
+    if (!open || index >= STEPS.length - 1) return;
+    if (!STEPS[index].done(snap.current.model, model)) return;
+    setIndex(index + 1);
+  }, [model, open, index]);
 
   useEffect(() => {
     if (!open || index !== 5 || !looked || lookedAtStep.current) return;
@@ -191,30 +182,31 @@ export function LabTutorial({
 
   useEffect(() => {
     if (!open) return;
+    const stepIndex = index;
+    let frame = 0;
     function measure() {
-      const nodes = step.targets.flatMap((name) => Array.from(document.querySelectorAll(`[data-tour="${name}"]`)));
-      if (nodes.length === 0) {
-        setBox(null);
-        return;
-      }
-      const rects = nodes.map((node) => node.getBoundingClientRect());
-      const left = Math.min(...rects.map((rect) => rect.left));
-      const top = Math.min(...rects.map((rect) => rect.top));
-      const right = Math.max(...rects.map((rect) => rect.right));
-      const bottom = Math.max(...rects.map((rect) => rect.bottom));
-      setBox({ left: left - 6, top: top - 6, width: right - left + 12, height: bottom - top + 12 });
+      if (indexRef.current !== stepIndex) return;
+      const next = STEPS[stepIndex].targets.flatMap((name) => Array.from(document.querySelectorAll(`[data-tour="${name}"]`))).map((node) => {
+        const rect = node.getBoundingClientRect();
+        return { left: rect.left - 6, top: rect.top - 6, width: rect.width + 12, height: rect.height + 12 };
+      });
+      setMarks({ index: stepIndex, rects: next });
     }
     measure();
-    const later = () => window.requestAnimationFrame(measure);
-    window.addEventListener("resize", measure);
-    window.addEventListener("scroll", measure, true);
-    window.addEventListener("pointerup", later);
-    return () => {
-      window.removeEventListener("resize", measure);
-      window.removeEventListener("scroll", measure, true);
-      window.removeEventListener("pointerup", later);
+    const onLayout = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(measure);
     };
-  }, [open, index, step]);
+    window.addEventListener("resize", onLayout);
+    window.addEventListener("scroll", onLayout, true);
+    const timer = window.setInterval(measure, 400);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearInterval(timer);
+      window.removeEventListener("resize", onLayout);
+      window.removeEventListener("scroll", onLayout, true);
+    };
+  }, [open, index]);
 
   function close(remember: boolean) {
     if (remember) markTutorialSeen();
@@ -222,9 +214,25 @@ export function LabTutorial({
   }
 
   if (!open) return null;
+  const shown = marks.index === index ? marks.rects : [];
+  const viewW = window.innerWidth;
+  const viewH = window.innerHeight;
   return (
     <div className="tutorial-layer" role="dialog" aria-modal="false" aria-label="사용법">
-      {box ? <div className="tutorial-ring" style={{ left: box.left, top: box.top, width: box.width, height: box.height }} /> : <div className="tutorial-dim" />}
+      <svg className="tutorial-shade" width={viewW} height={viewH} aria-hidden>
+        <defs>
+          <mask id="tutorial-holes">
+            <rect width={viewW} height={viewH} fill="white" />
+            {shown.map((mark, markIndex) => (
+              <rect key={markIndex} x={mark.left} y={mark.top} width={mark.width} height={mark.height} rx="14" fill="black" />
+            ))}
+          </mask>
+        </defs>
+        <rect width={viewW} height={viewH} fill="rgba(23,32,51,0.55)" mask="url(#tutorial-holes)" />
+      </svg>
+      {shown.map((mark, markIndex) => (
+        <div key={`${index}-${markIndex}`} className="tutorial-ring" style={{ left: mark.left, top: mark.top, width: mark.width, height: mark.height }} />
+      ))}
       <section className="tutorial-card">
         <p className="kicker">{index + 1}/{STEPS.length}</p>
         <h2>{step.title}</h2>
@@ -252,16 +260,18 @@ export function LabTutorial({
       </section>
       <style>{`
         .tutorial-layer { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
-        .tutorial-dim { position: fixed; inset: 0; background: rgba(23, 32, 51, 0.55); pointer-events: none; }
+        .tutorial-shade { position: fixed; inset: 0; pointer-events: none; }
         .tutorial-ring {
           position: fixed;
           border: 3px solid #ffe14a;
           border-radius: 16px;
-          box-shadow: 0 0 0 9999px rgba(23, 32, 51, 0.55), 0 0 18px #ffe14a;
+          box-shadow: 0 0 18px #ffe14a;
           pointer-events: none;
+          z-index: 61;
         }
         .tutorial-card {
           pointer-events: auto;
+          z-index: 62;
           position: fixed;
           left: 16px;
           right: 16px;
