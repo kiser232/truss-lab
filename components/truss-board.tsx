@@ -515,40 +515,56 @@ function JointDiagram({
   );
 }
 
-function MemberAngle({ x1, y1, x2, y2 }: { x1: number; y1: number; x2: number; y2: number }) {
-  const leftFirst = x1 <= x2;
-  const sx = leftFirst ? x1 : x2;
-  const sy = leftFirst ? y1 : y2;
-  const ex = leftFirst ? x2 : x1;
-  const ey = leftFirst ? y2 : y1;
-  const dx = ex - sx;
-  const dy = ey - sy;
-  const length = Math.hypot(dx, dy);
-  if (length < 28) return null;
-  const degrees = Math.round((Math.atan2(Math.abs(dy), Math.abs(dx)) * 180) / Math.PI);
-  const ox = sx + dx * 0.28;
-  const oy = sy + dy * 0.28;
-  if (degrees === 0) {
-    return (
-      <text x={ox} y={oy - 10} textAnchor="middle" fontSize="11" fontWeight="800" fill="#475569" stroke="white" strokeWidth="3" paintOrder="stroke">
-        0°
-      </text>
-    );
+function JointAngles({ model, cam }: { model: Model; cam: Camera }) {
+  const radius = 26;
+  const marks: { key: string; d: string; x: number; y: number; label: string }[] = [];
+  for (const node of model.nodes) {
+    const origin = toScreen(node.x, node.y, cam);
+    const dirs: number[] = [];
+    for (const member of model.members) {
+      if (member.i !== node.id && member.j !== node.id) continue;
+      const other = model.nodes.find((item) => item.id === (member.i === node.id ? member.j : member.i));
+      if (!other) continue;
+      const next = toScreen(other.x, other.y, cam);
+      if (Math.hypot(next.sx - origin.sx, next.sy - origin.sy) < 8) continue;
+      dirs.push(Math.atan2(next.sy - origin.sy, next.sx - origin.sx));
+    }
+    if (dirs.length < 2) continue;
+    dirs.sort((a, b) => a - b);
+    const wedges: { start: number; sweep: number }[] = [];
+    for (let index = 0; index < dirs.length; index += 1) {
+      const start = dirs[index];
+      const end = index + 1 < dirs.length ? dirs[index + 1] : dirs[0] + Math.PI * 2;
+      wedges.push({ start, sweep: end - start });
+    }
+    const shown = dirs.length === 2 ? wedges.filter((wedge) => wedge.sweep <= Math.PI + 0.01) : wedges;
+    for (const wedge of shown) {
+      if (wedge.sweep < 0.05 || Math.abs(wedge.sweep - Math.PI) < 0.04) continue;
+      const degrees = Math.round((wedge.sweep * 180) / Math.PI);
+      const startX = origin.sx + Math.cos(wedge.start) * radius;
+      const startY = origin.sy + Math.sin(wedge.start) * radius;
+      const endX = origin.sx + Math.cos(wedge.start + wedge.sweep) * radius;
+      const endY = origin.sy + Math.sin(wedge.start + wedge.sweep) * radius;
+      const mid = wedge.start + wedge.sweep / 2;
+      marks.push({
+        key: `${node.id}-${wedge.start.toFixed(3)}`,
+        d: `M ${startX} ${startY} A ${radius} ${radius} 0 ${wedge.sweep > Math.PI ? 1 : 0} 1 ${endX} ${endY}`,
+        x: origin.sx + Math.cos(mid) * (radius + 14),
+        y: origin.sy + Math.sin(mid) * (radius + 14),
+        label: `${degrees}°`,
+      });
+    }
   }
-  const radius = 18;
-  const member = Math.atan2(dy, dx);
-  const endX = ox + Math.cos(member) * radius;
-  const endY = oy + Math.sin(member) * radius;
-  const mid = member / 2;
-  const labelX = ox + Math.cos(mid) * (radius + 12);
-  const labelY = oy + Math.sin(mid) * (radius + 12);
   return (
     <g>
-      <line x1={ox} y1={oy} x2={ox + radius} y2={oy} stroke="#64748b" strokeWidth="1.2" />
-      <path d={`M ${ox + radius} ${oy} A ${radius} ${radius} 0 0 ${member > 0 ? 1 : 0} ${endX} ${endY}`} fill="none" stroke="#64748b" strokeWidth="1.2" />
-      <text x={labelX} y={labelY} textAnchor="middle" fontSize="11" fontWeight="800" fill="#334155" stroke="white" strokeWidth="3" paintOrder="stroke">
-        {degrees}°
-      </text>
+      {marks.map((mark) => (
+        <g key={mark.key}>
+          <path d={mark.d} fill="none" stroke="#334155" strokeWidth="1.4" />
+          <text x={mark.x} y={mark.y} textAnchor="middle" fontSize="12" fontWeight="800" fill="#172033" stroke="white" strokeWidth="3" paintOrder="stroke">
+            {mark.label}
+          </text>
+        </g>
+      ))}
     </g>
   );
 }
@@ -1026,7 +1042,6 @@ export function TrussBoard({
                   strokeLinecap="round"
                 />
               )}
-              <MemberAngle x1={as.sx} y1={as.sy} x2={bs.sx} y2={bs.sy} />
               {force && !force.over && force.mode !== "zero" && analysis && analysis.status !== "unstable" ? (
                 <text
                   x={mid.x + ox}
@@ -1045,6 +1060,8 @@ export function TrussBoard({
             </g>
           );
         })}
+
+        <JointAngles model={model} cam={cam} />
 
         {pending && cursor && tool === "member" ? (
           <line
