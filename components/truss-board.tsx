@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { nodeLabel } from "@/lib/analyze";
 import { materialById } from "@/lib/materials";
-import { signed } from "@/lib/format";
+import { fmt, signed } from "@/lib/format";
+import { snapWorld, type SnapResult } from "@/lib/snap";
 import { canTurn, supportAngle } from "@/lib/support";
 import { clampZoom, quantize, snapStep } from "@/lib/view";
 import type { Analysis, Load, Model, SupportType } from "@/lib/types";
@@ -96,9 +97,9 @@ function loadHit(load: Load, sx: number, sy: number, px: number, py: number) {
 }
 
 export function hitTest(point: WorldPoint, model: Model, cam: Camera = HOME_CAMERA, loads: Load[] = model.loads): Hit {
-  const grid = point.x >= LIMIT.minX - 0.4 && point.x <= LIMIT.maxX + 0.4 && point.y >= LIMIT.minY - 0.4 && point.y <= LIMIT.maxY + 0.4
-    ? clampGrid(point.x, point.y, cam.zoom)
-    : null;
+  const inside = point.x >= LIMIT.minX - 0.4 && point.x <= LIMIT.maxX + 0.4 && point.y >= LIMIT.minY - 0.4 && point.y <= LIMIT.maxY + 0.4;
+  const snapped = inside ? snapWorld(point.x, point.y, cam.zoom, model.nodes, model.members) : null;
+  const grid = snapped ? { x: snapped.x, y: snapped.y } : null;
   let nodeId: number | null = null;
   let best = 18;
   for (const node of model.nodes) {
@@ -165,6 +166,30 @@ export function hitTest(point: WorldPoint, model: Model, cam: Camera = HOME_CAME
   if (supportNodeId !== null) consider(supportBest, { kind: "support", id: supportNodeId });
   if (loadNodeId !== null) consider(loadBest, { kind: "load", id: loadNodeId });
   return { nodeId, memberId, supportNodeId, loadNodeId, target, world: { x: point.x, y: point.y }, grid };
+}
+
+function grabbedNode(hit: Hit, point: WorldPoint, model: Model, group: number[], cam: Camera) {
+  if (hit.nodeId && group.includes(hit.nodeId)) return model.nodes.find((node) => node.id === hit.nodeId) ?? null;
+  const member = model.members.find((item) => item.id === hit.memberId);
+  const ends = member ? [member.i, member.j] : [];
+  const choices = model.nodes.filter((node) => group.includes(node.id) && (ends.length === 0 || ends.includes(node.id)));
+  choices.sort((a, b) => {
+    const as = toScreen(a.x, a.y, cam);
+    const bs = toScreen(b.x, b.y, cam);
+    return Math.hypot(as.sx - point.sx, as.sy - point.sy) - Math.hypot(bs.sx - point.sx, bs.sy - point.sy);
+  });
+  return choices[0] ?? null;
+}
+
+function fixedNeighbor(model: Model, id: number, moving: number[]) {
+  for (const member of model.members) {
+    if (member.i !== id && member.j !== id) continue;
+    const otherId = member.i === id ? member.j : member.i;
+    if (moving.includes(otherId)) continue;
+    const other = model.nodes.find((node) => node.id === otherId);
+    if (other) return { x: other.x, y: other.y };
+  }
+  return null;
 }
 
 const SCENE_SKY = {
@@ -345,32 +370,71 @@ function JointDiagram({
   loads: Load[];
   focusMemberIds?: number[];
 }) {
-  type Arrow = { sx: number; sy: number; fx: number; fy: number; label: string; color: string; strong: boolean };
+  const [tip, setTip] = useState<number | null>(null);
+  type Arrow = { sx: number; sy: number; fx: number; fy: number; label: string; color: string; strong: boolean; formula: string };
   const arrows: Arrow[] = [];
   const zeros: { sx: number; sy: number; label: string }[] = [];
-  const push = (id: number, fx: number, fy: number, label: string, color: string, strong: boolean) => {
+  const stepLines =
+    kind === "reaction"
+      ? analysis.steps.find((item) => item.kind === "reaction")?.lines ?? []
+      : analysis.steps.find((item) => item.kind === "joint" && item.focusNodeId === nodeId)?.lines ?? [];
+  const withLines = (formula: string, keys: string[]) => {
+    const extra = stepLines
+      .filter((line) => keys.some((key) => key.length > 1 && line.text.includes(key)))
+      .map((line) => line.text);
+    return [formula, ...extra].join("\n");
+  };
+  const push = (id: number, fx: number, fy: number, label: string, color: string, strong: boolean, formula: string) => {
     if (Math.hypot(fx, fy) < 0.05) return;
     const node = model.nodes.find((item) => item.id === id);
     if (!node) return;
     const point = toScreen(node.x, node.y, cam);
-    arrows.push({ sx: point.sx, sy: point.sy, fx, fy, label, color, strong });
+    arrows.push({ sx: point.sx, sy: point.sy, fx, fy, label, color, strong, formula });
   };
   if (kind === "reaction") {
     for (const load of loads) {
-      push(load.nodeId, load.fx, load.fy, load.label ?? `${Math.round(Math.hypot(load.fx, load.fy))}`, "#ff9f1a", true);
+      push(
+        load.nodeId,
+        load.fx,
+        load.fy,
+        load.label ?? `${Math.round(Math.hypot(load.fx, load.fy))}`,
+        "#ff9f1a",
+        true,
+        `하중\n가로 ${signed(load.fx)}\n세로 ${signed(load.fy)}`,
+      );
     }
     for (const reaction of analysis.reactions) {
       const mag = Math.hypot(reaction.rx, reaction.ry);
       if (mag < 0.05) continue;
-      push(reaction.nodeId, reaction.rx, reaction.ry, `반력 ${signed(mag)}`, "#7dff6b", true);
+      const tag = nodeLabel(model.nodes, reaction.nodeId);
+      push(
+        reaction.nodeId,
+        reaction.rx,
+        reaction.ry,
+        `반력 ${signed(mag)}`,
+        "#7dff6b",
+        true,
+        withLines(`${tag}x = ${signed(reaction.rx)}\n${tag}y = ${signed(reaction.ry)}`, [`${tag}x`, `${tag}y`]),
+      );
     }
   } else if (nodeId) {
     for (const load of loads) {
       if (load.nodeId !== nodeId) continue;
-      push(load.nodeId, load.fx, load.fy, load.label ?? "하중", "#ff9f1a", true);
+      push(
+        load.nodeId,
+        load.fx,
+        load.fy,
+        load.label ?? "하중",
+        "#ff9f1a",
+        true,
+        `하중\n가로 ${signed(load.fx)}\n세로 ${signed(load.fy)}`,
+      );
     }
     const reaction = analysis.reactions.find((item) => item.nodeId === nodeId);
-    if (reaction) push(nodeId, reaction.rx, reaction.ry, "반력", "#7dff6b", true);
+    if (reaction) {
+      const tag = nodeLabel(model.nodes, nodeId);
+      push(nodeId, reaction.rx, reaction.ry, "반력", "#7dff6b", true, withLines(`${tag}x = ${signed(reaction.rx)}\n${tag}y = ${signed(reaction.ry)}`, [`${tag}x`, `${tag}y`]));
+    }
     const node = model.nodes.find((item) => item.id === nodeId);
     for (const force of analysis.forces) {
       if (!node || (force.i !== nodeId && force.j !== nodeId)) continue;
@@ -385,7 +449,18 @@ function JointDiagram({
         zeros.push({ sx: at.sx, sy: at.sy, label: `${force.name} 0` });
         continue;
       }
-      push(nodeId, (force.axial * dx) / span, (force.axial * dy) / span, `${force.name} ${signed(force.axial)}`, color, focusMemberIds?.includes(force.memberId) ?? false);
+      const fx = (force.axial * dx) / span;
+      const fy = (force.axial * dy) / span;
+      const tilt = Math.round((Math.atan2(Math.abs(dy), Math.abs(dx)) * 180) / Math.PI);
+      push(
+        nodeId,
+        fx,
+        fy,
+        `${force.name} ${signed(force.axial)}`,
+        color,
+        focusMemberIds?.includes(force.memberId) ?? false,
+        withLines(`${force.name}x = ${signed(force.axial)} × ${fmt(dx / span)} = ${signed(fx)}\n${force.name}y = ${signed(force.axial)} × ${fmt(dy / span)} = ${signed(fy)}\n기울기 ${tilt}°`, [force.name]),
+      );
     }
   }
   const max = Math.max(1, ...arrows.map((arrow) => Math.hypot(arrow.fx, arrow.fy)));
@@ -400,13 +475,31 @@ function JointDiagram({
         const y1 = arrow.sy + uy * 18;
         const x2 = arrow.sx + ux * (18 + length);
         const y2 = arrow.sy + uy * (18 + length);
+        const lines = arrow.formula.split("\n");
+        const boxW = Math.max(148, ...lines.map((line) => line.length * 7.4)) + 16;
+        const boxH = lines.length * 16 + 12;
+        const boxX = Math.min(Math.max(8, x2 + 10), VIEW_W - boxW - 8);
+        const boxY = Math.min(Math.max(8, y2 - boxH / 2), VIEW_H - boxH - 8);
         return (
-          <g key={`${arrow.label}-${index}`}>
-            <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={arrow.color} strokeWidth={arrow.strong ? 4 : 2.5} strokeLinecap="round" />
+          <g key={`${arrow.label}-${index}`} onPointerEnter={() => setTip(index)} onPointerLeave={() => setTip(null)}>
+            <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="transparent" strokeWidth="16" />
+            <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={arrow.color} strokeWidth={tip === index ? 6 : arrow.strong ? 4 : 2.5} strokeLinecap="round" />
             <polygon points={arrowHead(x2, y2, ux, uy)} fill={arrow.color} />
             <text x={x2 + ux * 12} y={y2 + uy * 12} textAnchor="middle" fontSize="12" fontWeight="800" fill={arrow.color} stroke="#172033" strokeWidth="3" paintOrder="stroke">
               {arrow.label}
             </text>
+            {tip === index ? (
+              <g>
+                <rect x={boxX} y={boxY} width={boxW} height={boxH} rx="8" fill="white" stroke={arrow.color} strokeWidth="1.5" />
+                <text x={boxX + 8} y={boxY + 18} fontSize="12" fontWeight="700" fill="#172033">
+                  {lines.map((line, lineIndex) => (
+                    <tspan key={line} x={boxX + 8} dy={lineIndex === 0 ? 0 : 16}>
+                      {line}
+                    </tspan>
+                  ))}
+                </text>
+              </g>
+            ) : null}
           </g>
         );
       })}
@@ -417,6 +510,44 @@ function JointDiagram({
       ))}
       <text x="24" y="28" fontSize="12" fontWeight="800" fill="#172033">
         {kind === "reaction" ? "주황 하중 · 초록 반력. 화살표는 구조에 작용하는 힘입니다." : "화살표는 이 절점에 작용하는 힘입니다. 파랑 인장, 빨강 압축, 초록 반력, 주황 하중."}
+      </text>
+    </g>
+  );
+}
+
+function MemberAngle({ x1, y1, x2, y2 }: { x1: number; y1: number; x2: number; y2: number }) {
+  const leftFirst = x1 <= x2;
+  const sx = leftFirst ? x1 : x2;
+  const sy = leftFirst ? y1 : y2;
+  const ex = leftFirst ? x2 : x1;
+  const ey = leftFirst ? y2 : y1;
+  const dx = ex - sx;
+  const dy = ey - sy;
+  const length = Math.hypot(dx, dy);
+  if (length < 28) return null;
+  const degrees = Math.round((Math.atan2(Math.abs(dy), Math.abs(dx)) * 180) / Math.PI);
+  const ox = sx + dx * 0.28;
+  const oy = sy + dy * 0.28;
+  if (degrees === 0) {
+    return (
+      <text x={ox} y={oy - 10} textAnchor="middle" fontSize="11" fontWeight="800" fill="#475569" stroke="white" strokeWidth="3" paintOrder="stroke">
+        0°
+      </text>
+    );
+  }
+  const radius = 18;
+  const member = Math.atan2(dy, dx);
+  const endX = ox + Math.cos(member) * radius;
+  const endY = oy + Math.sin(member) * radius;
+  const mid = member / 2;
+  const labelX = ox + Math.cos(mid) * (radius + 12);
+  const labelY = oy + Math.sin(mid) * (radius + 12);
+  return (
+    <g>
+      <line x1={ox} y1={oy} x2={ox + radius} y2={oy} stroke="#64748b" strokeWidth="1.2" />
+      <path d={`M ${ox + radius} ${oy} A ${radius} ${radius} 0 0 ${member > 0 ? 1 : 0} ${endX} ${endY}`} fill="none" stroke="#64748b" strokeWidth="1.2" />
+      <text x={labelX} y={labelY} textAnchor="middle" fontSize="11" fontWeight="800" fill="#334155" stroke="white" strokeWidth="3" paintOrder="stroke">
+        {degrees}°
       </text>
     </g>
   );
@@ -555,12 +686,13 @@ export function TrussBoard({
   const drag = useRef<
     | { kind: "pan"; x: number; y: number; cx: number; cy: number; moved: boolean }
     | { kind: "marquee"; x: number; y: number; sx: number; sy: number; moved: boolean }
-    | { kind: "group"; x: number; y: number; wx: number; wy: number; moved: boolean }
+    | { kind: "group"; x: number; y: number; wx: number; wy: number; ox: number; oy: number; id: number; moved: boolean }
     | { kind: "erase"; x: number; y: number; moved: boolean }
     | null
   >(null);
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [hover, setHover] = useState<Hit["target"]>(null);
+  const [snapMark, setSnapMark] = useState<SnapResult | null>(null);
   const [hoverSupport, setHoverSupport] = useState<number | null>(null);
   const hideSupport = useRef<number | null>(null);
   function holdSupport(nodeId: number) {
@@ -661,7 +793,18 @@ export function TrussBoard({
               /* synthetic pointers have no active id */
             }
             if (inGroup && onGroupMove) {
-              drag.current = { kind: "group", x: event.clientX, y: event.clientY, wx: point.x, wy: point.y, moved: false };
+              const origin = grabbedNode(hit, point, model, groupNodeIds, camRef.current);
+              drag.current = {
+                kind: "group",
+                x: event.clientX,
+                y: event.clientY,
+                wx: point.x,
+                wy: point.y,
+                ox: origin?.x ?? point.x,
+                oy: origin?.y ?? point.y,
+                id: origin?.id ?? 0,
+                moved: false,
+              };
               return;
             }
             drag.current = { kind: "marquee", x: event.clientX, y: event.clientY, sx: point.sx, sy: point.sy, moved: false };
@@ -691,7 +834,20 @@ export function TrussBoard({
           }
           if (active?.kind === "group" && point) {
             if (Math.hypot(event.clientX - active.x, event.clientY - active.y) > 4) active.moved = true;
-            if (active.moved) onGroupMove?.(point.x - active.wx, point.y - active.wy);
+            if (active.moved) {
+              const proposed = { x: active.ox + (point.x - active.wx), y: active.oy + (point.y - active.wy) };
+              const snapped = snapWorld(
+                proposed.x,
+                proposed.y,
+                camRef.current.zoom,
+                model.nodes,
+                model.members,
+                groupNodeIds,
+                groupNodeIds.length === 1 ? fixedNeighbor(model, active.id, groupNodeIds) : null,
+              );
+              setSnapMark(snapped);
+              onGroupMove?.(snapped.x - active.ox, snapped.y - active.oy);
+            }
             return;
           }
           if (active?.kind === "erase") {
@@ -720,6 +876,15 @@ export function TrussBoard({
           if (point) {
             const next = hitTest(point, model, camRef.current, drawnLoads).target ?? null;
             setHover((current) => (current?.kind === next?.kind && current?.id === next?.id ? current : next));
+            if (tool === "node" || tool === "member") {
+              const pendingNode = tool === "member" ? model.nodes.find((node) => node.id === pendingId) : null;
+              const snapped = snapWorld(point.x, point.y, camRef.current.zoom, model.nodes, model.members, [], pendingNode ?? null);
+              setSnapMark(snapped);
+              const screen = toScreen(snapped.x, snapped.y, camRef.current);
+              onMove({ x: snapped.x, y: snapped.y, sx: screen.sx, sy: screen.sy });
+              return;
+            }
+            setSnapMark(null);
           }
           onMove(point);
         }}
@@ -727,6 +892,7 @@ export function TrussBoard({
           const active = drag.current;
           drag.current = null;
           setMarquee(null);
+          setSnapMark(null);
           try {
             if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
           } catch {
@@ -773,6 +939,7 @@ export function TrussBoard({
         }}
         onPointerLeave={() => {
           setHover(null);
+          setSnapMark(null);
           if (!drag.current) onMove(null);
         }}
       >
@@ -859,6 +1026,7 @@ export function TrussBoard({
                   strokeLinecap="round"
                 />
               )}
+              <MemberAngle x1={as.sx} y1={as.sy} x2={bs.sx} y2={bs.sy} />
               {force && !force.over && force.mode !== "zero" && analysis && analysis.status !== "unstable" ? (
                 <text
                   x={mid.x + ox}
@@ -914,6 +1082,30 @@ export function TrussBoard({
         })}
         {cue ? <StageCue key={cueKey} cue={cue} model={model} loads={drawnLoads} cam={cam} /> : null}
 
+        {snapMark
+          ? snapMark.guides.map((guide, index) => {
+              const a = toScreen(guide.x1, guide.y1, cam);
+              const b = toScreen(guide.x2, guide.y2, cam);
+              return <line key={`snap-${index}`} x1={a.sx} y1={a.sy} x2={b.sx} y2={b.sy} stroke="#2f6bff" strokeWidth="1.2" strokeDasharray="4 3" />;
+            })
+          : null}
+        {snapMark ? (
+          <g>
+            {(() => {
+              const mark = toScreen(snapMark.x, snapMark.y, cam);
+              return (
+                <>
+                  <rect x={mark.sx - 5} y={mark.sy - 5} width="10" height="10" fill="none" stroke="#2f6bff" strokeWidth="1.4" transform={`rotate(45 ${mark.sx} ${mark.sy})`} />
+                  {snapMark.label !== "격자" ? (
+                    <text x={mark.sx + 10} y={mark.sy - 8} fontSize="11" fontWeight="800" fill="#2f6bff" stroke="white" strokeWidth="3" paintOrder="stroke">
+                      {snapMark.label}
+                    </text>
+                  ) : null}
+                </>
+              );
+            })()}
+          </g>
+        ) : null}
         {marquee ? <rect x={marquee.x} y={marquee.y} width={marquee.w} height={marquee.h} fill="rgba(47,107,255,0.12)" stroke="#2f6bff" strokeDasharray="4 3" /> : null}
         {axisPick && cursor ? (
           <line x1={toScreen(cursor.x, minY, cam).sx} y1={toScreen(cursor.x, minY, cam).sy} x2={toScreen(cursor.x, maxY, cam).sx} y2={toScreen(cursor.x, maxY, cam).sy} stroke="#2f6bff" strokeWidth="2" strokeDasharray="5 4" />
