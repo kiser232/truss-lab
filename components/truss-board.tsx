@@ -541,6 +541,7 @@ function JointAngles({ model, cam }: { model: Model; cam: Camera }) {
     for (const wedge of shown) {
       if (wedge.sweep < 0.05 || Math.abs(wedge.sweep - Math.PI) < 0.04) continue;
       const degrees = Math.round((wedge.sweep * 180) / Math.PI);
+      if (degrees > 90) continue;
       const startX = origin.sx + Math.cos(wedge.start) * radius;
       const startY = origin.sy + Math.sin(wedge.start) * radius;
       const endX = origin.sx + Math.cos(wedge.start + wedge.sweep) * radius;
