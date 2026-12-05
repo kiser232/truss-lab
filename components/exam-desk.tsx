@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { analyze } from "@/lib/analyze";
-import { correctText, memberOptions, problemChoices, reactionOptions, type Problem } from "@/lib/exams";
+import { EXAM_BOOKS, correctText, memberOptions, problemChoices, reactionOptions, type Problem } from "@/lib/exams";
 import { gradeAnswer } from "@/lib/memory";
 import { LAB_MATERIALS } from "@/lib/materials";
 import { isSpaceModel } from "@/lib/space";
@@ -38,7 +38,7 @@ export function ExamDesk({
     gradeAnswer({
       key: `${source}:${problem.id}`,
       source,
-      prompt: `${problem.year ? `${problem.year} ` : ""}${problem.prompt}`,
+      prompt: `${problem.book ? `${EXAM_BOOKS.find((item) => item.id === problem.book)?.title ?? ""} ` : ""}${problem.prompt}`,
       choices,
       picked: index,
       model: problem.model,

@@ -1,6 +1,6 @@
 import { analyze, nodeLabel } from "./analyze";
 import { signed } from "./format";
-import type { Model } from "./types";
+import type { Load, Model, Support } from "./types";
 
 export type Choice = { text: string; ok: boolean };
 
@@ -9,6 +9,13 @@ export type Ask =
   | { kind: "reaction"; nodeId: number; axis: "rx" | "ry" | "rz" }
   | { kind: "choice"; options: string[]; answer: number };
 
+export const EXAM_BOOKS = [
+  { id: "arch", title: "건축 절점법", file: "architecture.pdf" },
+  { id: "civil", title: "토목·공무원", file: "civil.pdf" },
+] as const;
+
+export type ExamBookId = (typeof EXAM_BOOKS)[number]["id"];
+
 export type Problem = {
   id: string;
   title: string;
@@ -16,90 +23,34 @@ export type Problem = {
   blurb: string;
   model: Model;
   ask: Ask;
-  year?: number;
+  book?: ExamBookId;
+  needles?: string[];
 };
 
-const wood = "wood";
+const tube = "tube";
+const R3 = Math.sqrt(3);
 
-const empty: Model = { nodes: [], members: [], supports: [], loads: [] };
+function truss(
+  nodes: [number, number, number][],
+  pairs: [number, number][],
+  supports: Support[],
+  loads: Load[],
+): Model {
+  return {
+    nodes: nodes.map(([id, x, y]) => ({ id, x, y })),
+    members: pairs.map(([i, j], index) => ({ id: index + 1, i, j, materialId: tube })),
+    supports,
+    loads,
+  };
+}
 
-/** 2019 2회 54. 밑변 T는 BC. 패널 2m, 높이 4m. */
-const exam2019: Model = {
-  nodes: [
-    { id: 1, x: 0, y: 0 },
-    { id: 2, x: 2, y: 0 },
-    { id: 3, x: 4, y: 0 },
-    { id: 4, x: 6, y: 0 },
-    { id: 5, x: 8, y: 0 },
-    { id: 6, x: 2, y: 2 },
-    { id: 7, x: 6, y: 2 },
-    { id: 8, x: 4, y: 4 },
-  ],
-  members: [
-    [1, 2], [2, 3], [3, 4], [4, 5],
-    [1, 6], [6, 8], [8, 7], [7, 5],
-    [2, 6], [4, 7], [3, 8],
-    [6, 3], [7, 3],
-  ].map(([i, j], index) => ({ id: index + 1, i, j, materialId: wood })),
-  supports: [
-    { nodeId: 1, type: "pin" },
-    { nodeId: 5, type: "rollerY" },
-  ],
-  loads: [
-    { nodeId: 1, fx: 0, fy: -2, label: "2kN" },
-    { nodeId: 5, fx: 0, fy: -2, label: "2kN" },
-    { nodeId: 6, fx: 0, fy: -4, label: "4kN" },
-    { nodeId: 7, fx: 0, fy: -4, label: "4kN" },
-    { nodeId: 8, fx: 0, fy: -4, label: "4kN" },
-  ],
-};
+const pin = (nodeId: number): Support => ({ nodeId, type: "pin" });
+const roller = (nodeId: number): Support => ({ nodeId, type: "rollerY" });
+const down = (nodeId: number, value: number, label: string): Load => ({ nodeId, fx: 0, fy: -value, label });
 
-/** 2021 1회 53. a부재는 FG. 패널 3m, 높이 4m. */
-const exam2021: Model = {
-  nodes: [
-    { id: 1, x: 0, y: 0 },
-    { id: 2, x: 3, y: 0 },
-    { id: 3, x: 6, y: 0 },
-    { id: 4, x: 9, y: 0 },
-    { id: 5, x: 12, y: 0 },
-    { id: 6, x: 3, y: 4 },
-    { id: 7, x: 6, y: 4 },
-    { id: 8, x: 9, y: 4 },
-  ],
-  members: [
-    [1, 2], [2, 3], [3, 4], [4, 5],
-    [6, 7], [7, 8],
-    [2, 6], [3, 7], [4, 8],
-    [1, 6], [2, 7], [7, 4], [8, 5],
-  ].map(([i, j], index) => ({ id: index + 1, i, j, materialId: wood })),
-  supports: [
-    { nodeId: 1, type: "pin" },
-    { nodeId: 5, type: "rollerY" },
-  ],
-  loads: [
-    { nodeId: 6, fx: 0, fy: -20, label: "20kN" },
-    { nodeId: 7, fx: 0, fy: -40, label: "40kN" },
-    { nodeId: 8, fx: 0, fy: -20, label: "20kN" },
-  ],
-};
-
-/** 2024 2회 41. N1은 AC(30°), N2는 AB. 벽은 핀 둘. */
-const exam2024: Model = {
-  nodes: [
-    { id: 1, x: 0, y: 0 },
-    { id: 2, x: 1.732, y: 0 },
-    { id: 3, x: 1.732, y: 1 },
-  ],
-  members: [
-    { id: 1, i: 1, j: 3, materialId: wood },
-    { id: 2, i: 1, j: 2, materialId: wood },
-  ],
-  supports: [
-    { nodeId: 2, type: "pin" },
-    { nodeId: 3, type: "pin" },
-  ],
-  loads: [{ nodeId: 1, fx: 0, fy: -1, label: "1kN" }],
-};
+function choice(_name: string, options: string[], answer: number): Ask {
+  return { kind: "choice", options, answer };
+}
 
 function axialText(value: number) {
   if (Math.abs(value) < 0.05) return "0";
@@ -149,66 +100,278 @@ export function correctText(problem: Problem) {
   return problemChoices(problem).find((choice) => choice.ok)?.text ?? "";
 }
 
-export const EXAM_YEARS = [2019, 2020, 2021, 2022, 2023, 2024] as const;
+/** 자유단, 30° 사재, 수평재, 수직하중. 사재 축력은 하중의 2배 인장. */
+export function joint30Model(load: number): Model {
+  return truss(
+    [
+      [1, 0, 0],
+      [2, R3, 1],
+      [3, 2, 0],
+    ],
+    [[1, 2], [1, 3]],
+    [pin(2), pin(3)],
+    [down(1, load, `${load}kN`)],
+  );
+}
 
-export const YEAR_NOTES: Record<number, string> = {
-  2019: "2회 54. 대칭 트러스, 패널 2m. 밑변 T는 계산기의 BC.",
-  2020: "원본 PDF. 라멘과 보의 반력·모멘트. 트러스로 옮길 수 있는 그림은 계산기에 그리세요.",
-  2021: "1회 53. a부재는 계산기의 FG. 패널 3m, 높이 4m.",
-  2022: "원본 PDF. 단면 응력과 라멘 모멘트.",
-  2023: "원본 PDF. 내민보 반력과 모멘트 분배.",
-  2024: "2회 41. N1은 AC, N2는 AB. 왼쪽 절점의 수직 1kN.",
-};
+/** 한 절점 아래에 모인 두 부재. angle은 연직선에서 잰 각. */
+export function hangingPairModel(angleAB: number, angleBC: number, load: number): Model {
+  const ab = (angleAB * Math.PI) / 180;
+  const bc = (angleBC * Math.PI) / 180;
+  return truss(
+    [
+      [1, -Math.sin(ab), 1 - Math.cos(ab)],
+      [2, 0, 1],
+      [3, -Math.sin(bc), 1 - Math.cos(bc)],
+    ],
+    [[1, 2], [2, 3]],
+    [pin(1), pin(3)],
+    [down(2, load, `${load}kN`)],
+  );
+}
+
+const pratt = truss(
+  [
+    [1, 0, 0], [2, 3, 0], [3, 6, 0], [4, 9, 0], [5, 12, 0],
+    [6, 3, 4], [7, 6, 4], [8, 9, 4],
+  ],
+  [[1, 2], [2, 3], [3, 4], [4, 5], [6, 7], [7, 8], [2, 6], [3, 7], [4, 8], [1, 6], [2, 7], [7, 4], [8, 5]],
+  [pin(1), roller(5)],
+  [down(6, 20, "20kN"), down(7, 40, "40kN"), down(8, 20, "20kN")],
+);
+
+const roof = truss(
+  [[1, 0, 0], [2, 6, 0], [3, 3, 4]],
+  [[1, 3], [2, 3], [1, 2]],
+  [pin(1), roller(2)],
+  [down(3, 160, "160kN")],
+);
+
+const vee = truss(
+  [[1, 0, 0], [2, 4, 0], [3, 2, 2 / R3], [4, 2, 0]],
+  [[1, 4], [4, 2], [1, 3], [3, 2], [4, 3]],
+  [pin(1), roller(2)],
+  [down(4, 5, "5kN")],
+);
+
+const triangle = truss(
+  [[1, 0, 0], [2, 4, 0], [3, 2, 2 * R3]],
+  [[1, 2], [2, 3], [3, 1]],
+  [pin(1), roller(2)],
+  [{ nodeId: 3, fx: 10, fy: 0, label: "10kN" }],
+);
+
+const loadedJoint = truss(
+  [[1, R3 / 2, 0.5], [2, 0, 0], [3, 1, 0]],
+  [[1, 2], [2, 3]],
+  [pin(1), pin(3)],
+  [down(2, 2, "2kN")],
+);
+
+const brace = truss(
+  [[1, 0, 0], [2, 1, 0], [3, R3 / 2, -0.5]],
+  [[1, 2], [1, 3]],
+  [pin(2), pin(3)],
+  [down(1, 20, "20kN")],
+);
+
+const king = truss(
+  [[1, 0, 0], [2, 4, 0], [3, 2, 2], [4, 2, 0], [5, 1, 1], [6, 3, 1]],
+  [[1, 5], [5, 3], [3, 6], [6, 2], [1, 4], [4, 2], [3, 4], [5, 4], [6, 4]],
+  [pin(1), roller(2)],
+  [down(3, 10, "P")],
+);
+
+const story = truss(
+  [[1, 0, 0], [2, 2, 0], [3, 0, 2], [4, 2, 2]],
+  [[1, 3], [3, 4], [4, 2], [4, 1]],
+  [pin(1), pin(2)],
+  [{ nodeId: 3, fx: 6, fy: 0, label: "6kN" }],
+);
+
+const span8 = truss(
+  [[1, 0, 0], [2, 6, 0], [3, 3, 4]],
+  [[1, 3], [1, 2], [2, 3]],
+  [pin(1), roller(2)],
+  [down(3, 8, "8kN")],
+);
+
+const span10 = truss(
+  [[1, 0, 0], [2, 6, 0], [3, 3, 4]],
+  [[1, 3], [1, 2], [2, 3]],
+  [pin(1), roller(2)],
+  [down(3, 10, "10kN")],
+);
+
+const wall = truss(
+  [[1, 0, 0], [2, 4, 0], [3, 0, 4]],
+  [[1, 2], [2, 3], [1, 3]],
+  [pin(1), roller(2)],
+  [{ nodeId: 3, fx: 10, fy: 0, label: "10kN" }],
+);
+
+const hanger = truss(
+  [[1, 0, 0], [2, 4, 0], [3, 2, 2 / R3], [4, 2, 0]],
+  [[1, 4], [4, 2], [1, 3], [3, 2], [3, 4]],
+  [pin(1), roller(2)],
+  [down(4, 10, "10t")],
+);
 
 export const EXAMS: Problem[] = [
   {
-    id: "2019-t",
-    year: 2019,
-    title: "밑변 T",
-    blurb: YEAR_NOTES[2019],
-    prompt: "T부재의 축력. 계산기에서는 BC.",
-    model: exam2019,
-    ask: { kind: "choice", options: ["4kN", "6kN", "8kN", "16kN"], answer: 1 },
-  },
-  {
-    id: "2019-arch",
-    year: 2019,
-    title: "3힌지 아치",
-    blurb: "1회 49. 등분포하중을 받는 3힌지 아치. 그림은 왼쪽 원본.",
-    prompt: "중앙 힌지 C의 전단력은?",
-    model: empty,
-    ask: { kind: "choice", options: ["0", "wL / 2", "wL / 4", "wL / 8"], answer: 0 },
-  },
-  {
-    id: "2019-fixed",
-    year: 2019,
-    title: "고정단 모멘트",
-    blurb: "4회 54. 양단 고정, 가운데 롤러, w=6kN/m, 좌우 각 2m. 그림은 왼쪽 원본.",
-    prompt: "A고정단 모멘트의 절댓값",
-    model: empty,
-    ask: { kind: "choice", options: ["2kN·m", "3kN·m", "4kN·m", "5kN·m"], answer: 0 },
-  },
-  {
     id: "2021-a",
-    year: 2021,
+    book: "arch",
     title: "a부재",
-    blurb: YEAR_NOTES[2021],
-    prompt: "a부재의 축력. 계산기에서는 FG.",
-    model: exam2021,
-    ask: { kind: "choice", options: ["20kN 인장", "30kN 압축", "40kN 인장", "60kN 압축"], answer: 1 },
+    blurb: "2010년 3월 7일 52번. a부재는 계산기의 FG. 패널 3m, 높이 4m.",
+    prompt: "a부재의 부재력은 얼마인가? 계산기에서는 FG.",
+    model: pratt,
+    needles: ["a부재의 부재력은 얼마인가"],
+    ask: choice("a", ["20kN(인장)", "30kN(압축)", "40kN(인장)", "60kN(압축)"], 1),
   },
   {
     id: "2024-n",
-    year: 2024,
+    book: "arch",
     title: "N1 · N2",
-    blurb: YEAR_NOTES[2024],
+    blurb: "2012년 5월 20일 58번. N1은 30°인 AC, N2는 수평인 AB.",
     prompt: "N1, N2의 절댓값. N1은 AC, N2는 AB.",
-    model: exam2024,
-    ask: {
-      kind: "choice",
-      options: ["N1=2, N2=1.732", "N1=1, N2=0.866", "N1=1.5, N2=1", "N1=1, N2=1.732"],
-      answer: 0,
-    },
+    model: truss(
+      [[1, 0, 0], [2, R3, 0], [3, R3, 1]],
+      [[1, 3], [1, 2]],
+      [pin(2), pin(3)],
+      [down(1, 1, "1kN")],
+    ),
+    needles: ["2012년 5월 20일", "N1, N2 부재력"],
+    ask: choice("n", ["N1 = 2kN, N2 = 1.73kN", "N1 = 1kN, N2 = 0.866kN", "N1 = 1.5kN, N2 = 1kN", "N1 = 1kN, N2 = 1.732kN"], 0),
+  },
+  {
+    id: "arch-ac100",
+    book: "arch",
+    title: "AC −100kN",
+    blurb: "2014년 8월 17일 47번. 대칭, 높이 4m, 밑변 6m, 꼭대기 160kN.",
+    prompt: "AC부재의 부재력은?",
+    model: roof,
+    needles: ["2014년 8월 17일"],
+    ask: choice("ac", ["+80kN", "−80kN", "+100kN", "−100kN"], 3),
+  },
+  {
+    id: "arch-ab40",
+    book: "arch",
+    title: "AB +40kN",
+    blurb: "2015년 5월 31일 42번. 자유단 A, AB는 30°, AC는 수평, 하중 20kN.",
+    prompt: "AB부재 부재력의 크기는? AB는 30°, AC는 수평.",
+    model: joint30Model(20),
+    needles: ["2015년 5월 31일 42번", "자유단 A에는 하중 20kN"],
+    ask: choice("ab", ["+20kN", "−20kN", "+40kN", "−40kN"], 2),
+  },
+  {
+    id: "arch-ac5",
+    book: "arch",
+    title: "AC 5kN 압축",
+    blurb: "2015년 8월 16일 45번. 하현재 중앙 5kN, 사재는 수평과 30°.",
+    prompt: "AC의 부재력은? AC와 BC는 30° 사재.",
+    model: vee,
+    needles: ["하중 5kN이 걸린 하현 중앙"],
+    ask: choice("ac5", ["5kN(인장)", "5kN(압축)", "10kN(인장)", "10kN(압축)"], 1),
+  },
+  {
+    id: "arch-ab4",
+    book: "arch",
+    title: "AB +4kN",
+    blurb: "2017년 3월 5일 48번. 절점 B의 하중 2kN, AB는 수평과 30°.",
+    prompt: "AB 부재의 부재력은?",
+    model: loadedJoint,
+    needles: ["AB(수평과 30°)"],
+    ask: choice("ab4", ["−2kN", "+2kN", "−4kN", "+4kN"], 3),
+  },
+  {
+    id: "arch-c40",
+    book: "arch",
+    title: "부재 C 40kN",
+    blurb: "2018년 3월 4일 47번. 하중 20kN, 부재 C는 연직선과 60°. 계산기에서는 AC.",
+    prompt: "부재 C에 작용하는 압축력은? C는 AC.",
+    model: brace,
+    needles: ["부재 C에 작용하는 압축력"],
+    ask: choice("c", ["10kN", "20kN", "30kN", "40kN"], 3),
+  },
+  {
+    id: "arch-ab5",
+    book: "arch",
+    title: "정삼각형 AB",
+    blurb: "2019년 4월 27일 55번. 한 변 4m. 꼭대기 하중 10kN은 수평.",
+    prompt: "정삼각형 트러스에서 AB부재의 부재력은?",
+    model: triangle,
+    needles: ["정삼각형 트러스에서 AB부재"],
+    ask: choice("tri", ["압축 10kN", "압축 5kN", "인장 10kN", "인장 5kN"], 3),
+  },
+  {
+    id: "arch-king",
+    book: "arch",
+    title: "왕대공",
+    blurb: "2005년 5월 29일 57번. C에 P. 영부재는 ED, FD, CD.",
+    prompt: "왕대공 트러스에서 응력이 생기지 않는 부재는 몇 개인가?",
+    model: king,
+    needles: ["왕대공 트러스"],
+    ask: choice("king", ["0", "1개", "2개", "3개"], 3),
+  },
+  {
+    id: "arch-d",
+    book: "arch",
+    title: "D부재",
+    blurb: "2018년 4월 28일 59번. 왼쪽 위 수평하중 6kN. D는 45° 사재 AD.",
+    prompt: "D부재의 응력은? D는 AD.",
+    model: story,
+    needles: ["D부재의 응력"],
+    ask: choice("d", ["3kN", "3√2kN", "6kN", "6√2kN"], 3),
+  },
+  {
+    id: "civil-ab",
+    book: "civil",
+    title: "AB 3.75tf",
+    blurb: "2015년 5월 31일 4번. 대칭, AC는 3:4:5, 꼭대기 하중 10.",
+    prompt: "부재 AB의 부재력은?",
+    model: span10,
+    needles: ["3.75tf (인장)"],
+    ask: choice("ab375", ["3.25tf (인장)", "3.75tf (인장)", "4.25tf (인장)", "4.75tf (인장)"], 1),
+  },
+  {
+    id: "civil-ab5",
+    book: "civil",
+    title: "A 압축, B 인장",
+    blurb: "2007년 4월 14일 14번. 대칭, 하중 8kN. A는 AC, B는 AB.",
+    prompt: "부재 A, B의 부재력은? A는 AC, B는 AB.",
+    model: span8,
+    needles: ["부재 A, B의 부재력"],
+    ask: choice("pair", ["5 (압축), 3 (인장)", "5 (인장), 3 (압축)", "3 (압축), 5 (인장)", "3 (인장), 5 (압축)"], 0),
+  },
+  {
+    id: "civil-fab",
+    book: "civil",
+    title: "FAB, FBC",
+    blurb: "2020년 7월 11일 13번. B의 30kN. AB는 연직선과 60°, BC는 30°.",
+    prompt: "FAB와 FBC의 크기는?",
+    model: hangingPairModel(60, 30, 30),
+    needles: ["FAB와 FBC"],
+    ask: choice("fab", ["30, 30√3", "30, 30", "60, 60√3", "60, 60"], 0),
+  },
+  {
+    id: "civil-bc",
+    book: "civil",
+    title: "BC 압축",
+    blurb: "2019년 2월 23일 9번. C의 수평 10kN, BC는 45°, 경간 4m.",
+    prompt: "부재 BC에 걸리는 힘 FBC는?",
+    model: wall,
+    needles: ["부재 BC에 걸리는 힘"],
+    ask: choice("bc", ["10√2 (인장력)", "10√2 (압축력)", "10/√2 (인장력)", "10/√2 (압축력)"], 1),
+  },
+  {
+    id: "civil-cd",
+    book: "civil",
+    title: "CD 인장",
+    blurb: "2017년 3월 5일 5번. 하현재 중앙에 10t, CD는 연직.",
+    prompt: "CD 부재가 받는 부재응력은?",
+    model: hanger,
+    needles: ["CD 부재가 받는 부재응력"],
+    ask: choice("cd", ["6.7t (인장)", "8.3t (압축)", "10t (인장)", "10t (압축)"], 2),
   },
 ];
 
@@ -218,8 +381,13 @@ export function examModel(id: string): Model | null {
   return problem.model;
 }
 
-export function examsFor(year: number) {
-  return EXAMS.filter((problem) => problem.year === year);
+export function examsFor(book: ExamBookId) {
+  return EXAMS.filter((problem) => problem.book === book);
+}
+
+export function matchExamText(text: string) {
+  const flat = text.replace(/\s+/g, "");
+  return EXAMS.filter((problem) => problem.needles?.some((needle) => flat.includes(needle.replace(/\s+/g, ""))));
 }
 
 export function memberOptions(model: Model) {

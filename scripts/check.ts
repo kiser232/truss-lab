@@ -187,24 +187,47 @@ const flat = analyze({ ...TRIPOD, nodes: TRIPOD.nodes.map((node) => ({ ...node, 
 assert(flat.status === "unstable", "flat tripod");
 
 const examAnswers: Record<string, string> = {
-  "2019-t": "6kN",
-  "2019-arch": "0",
-  "2019-fixed": "2kN·m",
-  "2021-a": "30kN 압축",
-  "2024-n": "N1=2, N2=1.732",
+  "2021-a": "30kN(압축)",
+  "2024-n": "N1 = 2kN, N2 = 1.73kN",
+  "arch-ac100": "−100kN",
+  "arch-ab40": "+40kN",
+  "arch-ac5": "5kN(압축)",
+  "arch-ab4": "+4kN",
+  "arch-c40": "40kN",
+  "arch-ab5": "인장 5kN",
+  "arch-king": "3개",
+  "arch-d": "6√2kN",
+  "civil-ab": "3.75tf (인장)",
+  "civil-ab5": "5 (압축), 3 (인장)",
+  "civil-fab": "30, 30√3",
+  "civil-bc": "10√2 (압축력)",
+  "civil-cd": "10t (인장)",
 };
 for (const problem of EXAMS) {
   const text = correctText(problem);
   assert(text === examAnswers[problem.id], `${problem.id} answer ${text}`);
-  if (problem.model.nodes.length > 0) assert(analyze(problem.model).status === "ok", `${problem.id} status`);
+  assert(analyze(problem.model).status === "ok", `${problem.id} status`);
 }
-const t2019 = analyze(EXAMS.find((problem) => problem.id === "2019-t")!.model);
-near(t2019.forces.find((force) => force.name === "BC")!.axial, 6, 0.05);
-const a2021 = analyze(EXAMS.find((problem) => problem.id === "2021-a")!.model);
-near(a2021.forces.find((force) => force.name === "FG")!.axial, -30, 0.05);
-const n2024 = analyze(EXAMS.find((problem) => problem.id === "2024-n")!.model);
-near(n2024.forces.find((force) => force.name === "AC")!.axial, 2, 0.02);
-near(n2024.forces.find((force) => force.name === "AB")!.axial, -1.732, 0.02);
+const forceOf = (id: string, name: string) => analyze(EXAMS.find((problem) => problem.id === id)!.model).forces.find((force) => force.name === name)!.axial;
+near(forceOf("2021-a", "FG"), -30, 0.05);
+near(forceOf("2024-n", "AC"), 2, 0.02);
+near(forceOf("2024-n", "AB"), -1.732, 0.02);
+near(forceOf("arch-ac100", "AC"), -100, 0.05);
+near(forceOf("arch-ab40", "AB"), 40, 0.05);
+near(forceOf("arch-ac5", "AC"), -5, 0.05);
+near(forceOf("arch-ab4", "AB"), 4, 0.05);
+near(forceOf("arch-c40", "AC"), -40, 0.05);
+near(forceOf("arch-ab5", "AB"), 5, 0.05);
+near(forceOf("arch-d", "AD"), 6 * Math.SQRT2, 0.05);
+near(forceOf("civil-ab", "AB"), 3.75, 0.05);
+near(forceOf("civil-ab5", "AC"), -5, 0.05);
+near(forceOf("civil-ab5", "AB"), 3, 0.05);
+near(forceOf("civil-fab", "AB"), 30, 0.05);
+near(forceOf("civil-fab", "BC"), -30 * Math.sqrt(3), 0.05);
+near(forceOf("civil-bc", "BC"), -10 * Math.SQRT2, 0.05);
+near(forceOf("civil-cd", "CD"), 10, 0.05);
+const kingZeros = analyze(EXAMS.find((problem) => problem.id === "arch-king")!.model).forces.filter((force) => Math.abs(force.axial) < 0.05);
+assert(kingZeros.length === 3, "king zeros");
 console.log("exams", EXAMS.length);
 const floor = rotateSupport({ nodeId: 1, type: "rollerY" });
 assert(floor.type === "rollerX" && supportAngle(floor) === 90, "roller turns sideways");

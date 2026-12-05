@@ -7,11 +7,12 @@ import { SpaceBoard } from "@/components/space-board";
 import { TrussBoard } from "@/components/truss-board";
 import { Workspace } from "@/components/workspace";
 import { analyze } from "@/lib/analyze";
-import { EXAM_YEARS, examsFor, type Problem } from "@/lib/exams";
+import { EXAM_BOOKS, examsFor, type ExamBookId, type Problem } from "@/lib/exams";
 import { LAB_MATERIALS } from "@/lib/materials";
 import type { Model } from "@/lib/types";
 import { asset } from "@/lib/asset";
 import { loadFile, removeFile, removeMade, saveFile, saveMade, useMade, type MadeProblem } from "@/lib/memory";
+import { readProblemPdf } from "@/lib/pdf-truss";
 import { isSpaceModel } from "@/lib/space";
 
 function asProblem(made: MadeProblem): Problem {
@@ -48,10 +49,10 @@ function useObjectUrl(key: string, tick: number) {
   return url;
 }
 
-function useBundledPdf(year: number) {
+function useBundledPdf(file: string) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
-    const path = asset(`/exams/${year}.pdf`);
+    const path = asset(`/exams/${file}`);
     let alive = true;
     fetch(path, { method: "HEAD" })
       .then((res) => {
@@ -65,21 +66,39 @@ function useBundledPdf(year: number) {
     return () => {
       alive = false;
     };
-  }, [year]);
+  }, [file]);
   return url;
 }
 
 export default function PastPage() {
-  const [year, setYear] = useState<number>(2019);
+  const [book, setBook] = useState<ExamBookId>("arch");
   const [mine, setMine] = useState(false);
   const [index, setIndex] = useState(0);
+  const [picked, setPicked] = useState<string[] | null>(null);
+  const [extra, setExtra] = useState<Problem | null>(null);
+  const [notice, setNotice] = useState("");
   const made = useMade();
   const [tick, setTick] = useState(0);
-  const uploaded = useObjectUrl(`pdf-${year}`, tick);
-  const bundled = useBundledPdf(year);
+  const currentBook = EXAM_BOOKS.find((item) => item.id === book) ?? EXAM_BOOKS[0];
+  const uploaded = useObjectUrl(`pdf-${book}`, tick);
+  const bundled = useBundledPdf(currentBook.file);
   const pdfUrl = uploaded ?? bundled;
-  const problems = examsFor(year);
-  const current = mine ? (made[index] ? asProblem(made[index]) : null) : problems[index] ?? problems[0];
+  const problems = examsFor(book).filter((problem) => !picked || picked.includes(problem.id));
+  const listed = extra ? [extra, ...problems] : problems;
+  const current = mine ? (made[index] ? asProblem(made[index]) : null) : listed[index] ?? listed[0];
+
+  useEffect(() => {
+    for (const year of [2019, 2020, 2021, 2022, 2023, 2024]) void removeFile(`pdf-${year}`);
+  }, []);
+
+  function openBook(next: ExamBookId) {
+    setBook(next);
+    setMine(false);
+    setIndex(0);
+    setPicked(null);
+    setExtra(null);
+    setNotice("");
+  }
 
   return (
     <main className="work">
@@ -91,27 +110,24 @@ export default function PastPage() {
         </Link>
       </div>
       <p className="note" style={{ marginTop: 0 }}>
-        왼쪽이 그 해 기출 원본입니다. 트러스 문항은 오른쪽 계산기에 같은 그림이 있습니다. 틀린 답은 오답노트로 갑니다.
+        왼쪽이 절점법 기출 원본입니다. 해설만으로 형상이 정해지는 트러스는 오른쪽 계산기에 그려 두었습니다. PDF를 올리면 글에서 같은 문제를 찾아 그 트러스를 엽니다.
       </p>
       <div className="row-tools" style={{ marginBottom: 12 }}>
-        {EXAM_YEARS.map((item) => (
+        {EXAM_BOOKS.map((item) => (
           <button
-            key={item}
+            key={item.id}
             type="button"
-            className={`stage-chip ${year === item && !mine ? "on" : ""}`}
-            onClick={() => {
-              setYear(item);
-              setMine(false);
-              setIndex(0);
-            }}
+            className={`stage-chip ${book === item.id && !mine ? "on" : ""}`}
+            onClick={() => openBook(item.id)}
           >
-            {item}
+            {item.title}
           </button>
         ))}
         <button type="button" className={`stage-chip ${mine ? "on" : ""}`} onClick={() => { setMine(true); setIndex(0); }}>
           내가 낸 문제 {made.length ? made.length : ""}
         </button>
       </div>
+      {notice ? <p className="note">{notice}</p> : null}
 
       {mine ? (
         made.length === 0 || !current ? (
@@ -148,33 +164,60 @@ export default function PastPage() {
           <section className="exam-source">
             <div className="row-tools">
               <label className="primary-btn" style={{ cursor: "pointer" }}>
-                {year} PDF 올리기
+                문제 PDF 올리기
                 <input
                   type="file"
                   accept="application/pdf"
                   hidden
                   onChange={(event) => {
                     const file = event.target.files?.[0];
-                    if (!file) return;
-                    void saveFile(`pdf-${year}`, file).then(() => setTick((n) => n + 1));
                     event.target.value = "";
+                    if (!file) return;
+                    void file.arrayBuffer().then(async (data) => {
+                      await saveFile(`pdf-${book}`, file);
+                      const read = await readProblemPdf(data);
+                      setNotice(read.note);
+                      setMine(false);
+                      if (read.problems.length > 0) {
+                        const nextBook = read.problems[0].book ?? book;
+                        setBook(nextBook);
+                        setPicked(read.problems.map((problem) => problem.id));
+                        setExtra(null);
+                        setIndex(0);
+                      } else if (read.built) {
+                        setPicked(null);
+                        setExtra({
+                          id: "pdf-built",
+                          title: "PDF에서 읽은 트러스",
+                          prompt: "올린 PDF의 글에 적힌 각도와 하중으로 그렸습니다. AB의 축력은?",
+                          blurb: "그림과 다르면 계산기에서 고치세요.",
+                          model: read.built,
+                          ask: { kind: "axial", member: "AB" },
+                        });
+                        setIndex(0);
+                      } else {
+                        setPicked(null);
+                        setExtra(null);
+                      }
+                      setTick((n) => n + 1);
+                    });
                   }}
                 />
               </label>
               {uploaded ? (
-                <button type="button" className="quiet-btn" onClick={() => void removeFile(`pdf-${year}`).then(() => setTick((n) => n + 1))}>
+                <button type="button" className="quiet-btn" onClick={() => void removeFile(`pdf-${book}`).then(() => { setPicked(null); setExtra(null); setNotice(""); setTick((n) => n + 1); })}>
                   PDF 빼기
                 </button>
               ) : null}
             </div>
             {pdfUrl ? (
-              <iframe className="pdf-frame" title={`${year} 기출 원본`} src={pdfUrl} />
+              <iframe className="pdf-frame" title={`${currentBook.title} 원본`} src={pdfUrl} />
             ) : (
               <div className="panel" style={{ padding: 14 }}>
                 <p className="note" style={{ marginTop: 0 }}>
-                  {year} 원본 PDF가 없습니다. 파일을 올리면 이 칸에 열립니다.
+                  원본 PDF가 없습니다. 파일을 올리면 이 칸에 열리고, 글에서 문제를 찾으면 트러스를 그립니다.
                 </p>
-                {problems.map((problem, problemIndex) => {
+                {listed.map((problem, problemIndex) => {
                   const showBoard = problemIndex === 0 || problems[problemIndex - 1].model !== problem.model;
                   return (
                     <article key={problem.id} style={{ marginTop: 12 }}>
@@ -189,7 +232,7 @@ export default function PastPage() {
             )}
             {pdfUrl ? (
               <div className="row-tools">
-                {problems.map((problem, problemIndex) => (
+                {listed.map((problem, problemIndex) => (
                   <button key={problem.id} type="button" className={`stage-chip ${index === problemIndex ? "on" : ""}`} onClick={() => setIndex(problemIndex)}>
                     {problemIndex + 1}
                   </button>
@@ -211,7 +254,7 @@ export default function PastPage() {
               }}
             />
           ) : (
-            <ScratchPad key={year} note={problems.length === 0 ? "이 해는 왼쪽 원본을 보면서 계산기에 옮겨 그리세요." : ""} />
+            <ScratchPad key={book} note={listed.length === 0 ? "이 원본을 보면서 계산기에 옮겨 그리세요." : ""} />
           )}
         </div>
       )}

@@ -93,7 +93,7 @@ export default function HomePage() {
             <div className="entry-body">
               <h3>기출 원본</h3>
               <p>
-                2019–2024 기출 원본을 보면서
+                절점법 기출 PDF를 보면서
                 <br />
                 트러스 문항은 옆 계산기로 풉니다.
               </p>
