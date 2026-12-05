@@ -1,6 +1,7 @@
 import { analyze, nodeLabel } from "./analyze";
 import { signed } from "./format";
-import type { Load, Model, Support } from "./types";
+import { isSpaceModel } from "./space";
+import type { Load, Model, Support, SupportType } from "./types";
 
 export type Choice = { text: string; ok: boolean };
 
@@ -395,11 +396,23 @@ export function memberOptions(model: Model) {
   return result.forces.map((force) => force.name);
 }
 
+function reactionAxes(type: SupportType, space: boolean): Array<"rx" | "ry" | "rz"> {
+  if (space) {
+    if (type === "ball" || type === "pin") return ["rx", "ry", "rz"];
+    if (type === "slot") return ["ry", "rz"];
+    if (type === "rollerX") return ["rx"];
+    return ["ry"];
+  }
+  if (type === "rollerX") return ["rx"];
+  if (type === "rollerY") return ["ry"];
+  return ["rx", "ry"];
+}
+
 export function reactionOptions(model: Model) {
+  const space = isSpaceModel(model);
   return model.supports.flatMap((support) => {
     const letter = nodeLabel(model.nodes, support.nodeId);
-    const axes: Array<"rx" | "ry" | "rz"> = support.type === "ball" || support.type === "pin" ? ["rx", "ry", "rz"] : support.type === "slot" ? ["ry", "rz"] : support.type === "rollerX" ? ["rx"] : ["ry"];
-    return axes.map((axis) => ({
+    return reactionAxes(support.type, space).map((axis) => ({
       nodeId: support.nodeId,
       axis,
       label: `${letter}${axis === "rx" ? "x" : axis === "ry" ? "y" : "z"}`,
