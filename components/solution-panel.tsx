@@ -134,8 +134,17 @@ function nodeTag(analysis: Analysis, nodeId: number) {
 }
 
 function stepHint(step: SolutionStep) {
-  if (step.kind === "reaction") return "구조 전체를 한 덩어리로 보고, 부재로 들어가기 전에 지점 반력을 구합니다.";
-  if (step.kind === "joint") return "미지 부재가 두 개 이하인 절점입니다. 가로 힘의 합과 세로 힘의 합이 각각 0입니다.";
+  const space = step.lines.some((line) => line.text.includes("ΣFz") || line.text.includes("방향"));
+  if (step.kind === "reaction") {
+    return space
+      ? "구조 전체를 한 덩어리로 보고, 가로·높이·깊이 반력을 먼저 구합니다."
+      : "구조 전체를 한 덩어리로 보고, 부재로 들어가기 전에 지점 반력을 구합니다.";
+  }
+  if (step.kind === "joint") {
+    return space
+      ? "미지 부재가 세 개 이하인 절점입니다. 가로·높이·깊이 힘의 합이 각각 0입니다."
+      : "미지 부재가 두 개 이하인 절점입니다. 가로 힘의 합과 세로 힘의 합이 각각 0입니다.";
+  }
   return "식으로 하나씩 정해지지 않아, 부재 강성 EA로 힘을 나눈 결과입니다.";
 }
 

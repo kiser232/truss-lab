@@ -197,7 +197,13 @@ function term(coef: number, name: string, first: boolean) {
   return coef < 0 ? ` − ${body}` : ` + ${body}`;
 }
 
-function sumLine(label: string, parts: { coef: number; name: string }[]) {
+function numberTerm(value: number, first: boolean) {
+  const text = fmt(Math.abs(value));
+  if (first) return value < 0 ? `−${text}` : text;
+  return value < 0 ? ` − ${text}` : ` + ${text}`;
+}
+
+function sumLine(label: string, parts: { coef: number; name: string }[], constant = 0) {
   const bits: string[] = [];
   let first = true;
   for (const part of parts) {
@@ -205,6 +211,10 @@ function sumLine(label: string, parts: { coef: number; name: string }[]) {
     const text = term(part.coef, part.name, first);
     if (!text) continue;
     bits.push(text);
+    first = false;
+  }
+  if (Math.abs(constant) >= 0.05) {
+    bits.push(numberTerm(constant, first));
     first = false;
   }
   if (bits.length === 0) return `${label}  0 = 0`;
@@ -269,18 +279,26 @@ function reactionStep(model: Model, loads: Load[], reactions: Solved["reactions"
     fz += reaction.rz;
   }
   const lines: SolutionStep["lines"] = [
-    { text: `ΣFx  ${fmt(fx)}`, tone: "eq" },
-    { text: `ΣFy  ${fmt(fy)}`, tone: "eq" },
-    { text: `ΣFz  ${fmt(fz)}`, tone: "eq" },
+    { text: `ΣFx  ${fmt(fx)}`, tone: "eq", hint: "구조 전체의 가로 힘 합입니다. 0이면 가로로 평형입니다." },
+    { text: `ΣFy  ${fmt(fy)}`, tone: "eq", hint: "구조 전체의 높이 힘 합입니다. 0이면 높이로 평형입니다." },
+    { text: `ΣFz  ${fmt(fz)}`, tone: "eq", hint: "구조 전체의 깊이 힘 합입니다. 0이면 깊이로 평형입니다." },
   ];
   for (const support of model.supports) {
     const reaction = reactions.get(support.nodeId);
     if (!reaction) continue;
     const tag = nodeLabel(model.nodes, support.nodeId);
-    lines.push({
-      text: `${tag}  ${signed(reaction.rx)}  ${signed(reaction.ry)}  ${signed(reaction.rz)}`,
-      tone: "result",
-    });
+    const parts = [
+      ["x", reaction.rx, "가로"],
+      ["y", reaction.ry, "높이"],
+      ["z", reaction.rz, "깊이"],
+    ] as const;
+    for (const [axis, value, word] of parts) {
+      lines.push({
+        text: `${tag}${axis} = ${signed(value)}`,
+        tone: "result",
+        hint: `${tag} 지점이 구조를 ${word}(${axis})로 받치는 반력입니다.`,
+      });
+    }
   }
   return { kind: "reaction", title: "반력", memberIds: [], lines };
 }
@@ -308,6 +326,7 @@ function walkJoints(model: Model, loads: Load[], solved: Solved): SolutionStep[]
       const reaction = solved.reactions.get(node.id) ?? { rx: 0, ry: 0, rz: 0 };
       const applied = loadAt.get(node.id) ?? { fx: 0, fy: 0, fz: 0 };
       const rhs = [-(reaction.rx + applied.fx), -(reaction.ry + applied.fy), -(reaction.rz + applied.fz)];
+      const knownComp = [0, 0, 0];
       const rows: { member: Member; cx: number; cy: number; cz: number }[] = [];
       let ok = true;
       for (const member of unknown) {
@@ -327,6 +346,9 @@ function walkJoints(model: Model, loads: Load[], solved: Solved): SolutionStep[]
           break;
         }
         const axial = known.get(member.id) ?? 0;
+        knownComp[0] += axial * dir.cx;
+        knownComp[1] += axial * dir.cy;
+        knownComp[2] += axial * dir.cz;
         rhs[0] -= axial * dir.cx;
         rhs[1] -= axial * dir.cy;
         rhs[2] -= axial * dir.cz;
@@ -340,26 +362,48 @@ function walkJoints(model: Model, loads: Load[], solved: Solved): SolutionStep[]
         if (Math.abs(value - official) > 0.8) match = false;
       });
       if (!match) continue;
-      const lines: SolutionStep["lines"] = (["Fx", "Fy", "Fz"] as const).map((axis, axisIndex) => {
+      const axisName = ["x", "y", "z"] as const;
+      const axisHint = [
+        "이 절점에서 가로(x) 힘의 합이 0입니다. 방향코사인의 x성분에 축력을 곱하고, 이미 아는 힘·하중·반력은 숫자로 넣습니다.",
+        "이 절점에서 높이(y) 힘의 합이 0입니다. 방향코사인의 y성분에 축력을 곱하고, 이미 아는 힘·하중·반력은 숫자로 넣습니다.",
+        "이 절점에서 깊이(z) 힘의 합이 0입니다. 방향코사인의 z성분에 축력을 곱하고, 이미 아는 힘·하중·반력은 숫자로 넣습니다.",
+      ];
+      const lines: SolutionStep["lines"] = [];
+      for (const row of rows) {
+        lines.push({
+          text: `${memberName(model.nodes, row.member)} 방향 ${fmt(row.cx)} ${fmt(row.cy)} ${fmt(row.cz)}`,
+          tone: "eq",
+          hint: "절점에서 부재를 향한 방향코사인 lx, ly, lz입니다. 축력에 곱하면 가로·높이·깊이 성분이 됩니다.",
+        });
+      }
+      for (let axis = 0; axis < 3; axis++) {
         const parts = rows.map((row) => ({
-          coef: [row.cx, row.cy, row.cz][axisIndex],
+          coef: [row.cx, row.cy, row.cz][axis],
           name: memberName(model.nodes, row.member),
         }));
-        if (Math.abs([applied.fx, applied.fy, applied.fz][axisIndex]) > 0.05) {
-          parts.push({ coef: [applied.fx, applied.fy, applied.fz][axisIndex], name: "하중" });
-        }
-        if (Math.abs([reaction.rx, reaction.ry, reaction.rz][axisIndex]) > 0.05) {
-          parts.push({ coef: [reaction.rx, reaction.ry, reaction.rz][axisIndex], name: "반력" });
-        }
-        return { text: sumLine(`Σ${axis}`, parts), tone: "eq" as const };
-      });
+        const constant = [applied.fx, applied.fy, applied.fz][axis] + [reaction.rx, reaction.ry, reaction.rz][axis] + knownComp[axis];
+        lines.push({ text: sumLine(`ΣF${axisName[axis]}`, parts, constant), tone: "eq", hint: axisHint[axis] });
+      }
       for (const row of rows) {
         const axial = solved.axials.get(row.member.id) ?? 0;
         known.set(row.member.id, axial);
+        const name = memberName(model.nodes, row.member);
         lines.push({
-          text: `${memberName(model.nodes, row.member)}  ${signed(axial)}  ${word(axial)}`,
+          text: `${name}  ${signed(axial)}  ${word(axial)}`,
           tone: axial > 0.05 ? "tension" : axial < -0.05 ? "compression" : "zero",
         });
+        const comps = [
+          ["x", row.cx, "가로 성분입니다. 축력에 방향코사인 lx를 곱했습니다."],
+          ["y", row.cy, "높이 성분입니다. 축력에 방향코사인 ly를 곱했습니다."],
+          ["z", row.cz, "깊이 성분입니다. 축력에 방향코사인 lz를 곱했습니다."],
+        ] as const;
+        for (const [axis, cosine, hint] of comps) {
+          lines.push({
+            text: `${name}${axis} = ${signed(axial)} × ${fmt(cosine)} = ${signed(axial * cosine)}`,
+            tone: "eq",
+            hint,
+          });
+        }
       }
       steps.push({
         kind: "joint",
@@ -372,7 +416,69 @@ function walkJoints(model: Model, loads: Load[], solved: Solved): SolutionStep[]
     }
     if (!progressed) break;
   }
-  return known.size === model.members.length ? steps : null;
+  if (known.size !== model.members.length) return null;
+  const seen = new Set(steps.flatMap((step) => (step.focusNodeId === undefined ? [] : [step.focusNodeId])));
+  for (const node of model.nodes) {
+    if (seen.has(node.id)) continue;
+    const connected = model.members.filter((member) => member.i === node.id || member.j === node.id);
+    if (connected.length === 0) continue;
+    const reaction = solved.reactions.get(node.id) ?? { rx: 0, ry: 0, rz: 0 };
+    const applied = loadAt.get(node.id) ?? { fx: 0, fy: 0, fz: 0 };
+    const lines: SolutionStep["lines"] = [];
+    const buckets: string[][] = [[], [], []];
+    const ids: number[] = [];
+    let ok = true;
+    for (const member of connected) {
+      const other = model.nodes.find((item) => item.id === (member.i === node.id ? member.j : member.i));
+      const dir = other ? unit3(node, other) : null;
+      if (!dir) {
+        ok = false;
+        break;
+      }
+      const axial = solved.axials.get(member.id) ?? 0;
+      const name = memberName(model.nodes, member);
+      ids.push(member.id);
+      lines.push({
+        text: `${name} 방향 ${fmt(dir.cx)} ${fmt(dir.cy)} ${fmt(dir.cz)}`,
+        tone: "eq",
+        hint: "절점에서 부재를 향한 방향코사인 lx, ly, lz입니다. 축력에 곱하면 가로·높이·깊이 성분이 됩니다.",
+      });
+      const comps = [
+        ["x", dir.cx, "가로 성분입니다. 축력에 방향코사인 lx를 곱했습니다."],
+        ["y", dir.cy, "높이 성분입니다. 축력에 방향코사인 ly를 곱했습니다."],
+        ["z", dir.cz, "깊이 성분입니다. 축력에 방향코사인 lz를 곱했습니다."],
+      ] as const;
+      comps.forEach(([axis, cosine, hint], index) => {
+        const value = axial * cosine;
+        lines.push({ text: `${name}${axis} = ${signed(axial)} × ${fmt(cosine)} = ${signed(value)}`, tone: "eq", hint });
+        if (Math.abs(value) >= 0.05) buckets[index].push(`${name}${axis} ${signed(value)}`);
+      });
+      lines.push({
+        text: `${name}  ${signed(axial)}  ${word(axial)}`,
+        tone: axial > 0.05 ? "tension" : axial < -0.05 ? "compression" : "zero",
+      });
+    }
+    if (!ok) continue;
+    const knownLoads = [applied.fx, applied.fy, applied.fz];
+    const knownReactions = [reaction.rx, reaction.ry, reaction.rz];
+    ["x", "y", "z"].forEach((axis, index) => {
+      if (Math.abs(knownLoads[index]) >= 0.05) buckets[index].push(`하중 ${signed(knownLoads[index])}`);
+      if (Math.abs(knownReactions[index]) >= 0.05) buckets[index].push(`반력 ${signed(knownReactions[index])}`);
+    });
+    const sums: SolutionStep["lines"] = (["x", "y", "z"] as const).map((axis, index) => ({
+      text: `ΣF${axis}  ${buckets[index].length ? buckets[index].join("  ") : "0"} = 0`,
+      tone: "eq" as const,
+      hint: "이미 구한 성분과 하중·반력을 더한 평형 식입니다.",
+    }));
+    steps.push({
+      kind: "joint",
+      title: `절점 ${nodeLabel(model.nodes, node.id)}`,
+      focusNodeId: node.id,
+      memberIds: ids,
+      lines: [...sums, ...lines],
+    });
+  }
+  return steps;
 }
 
 function checkSteps(model: Model, loads: Load[], solved: Solved): SolutionStep[] {
@@ -403,8 +509,26 @@ function checkSteps(model: Model, loads: Load[], solved: Solved): SolutionStep[]
       fy += axial * dir.cy;
       fz += axial * dir.cz;
       ids.push(member.id);
+      const name = memberName(model.nodes, member);
       lines.push({
-        text: `${memberName(model.nodes, member)}  ${signed(axial)}  ${word(axial)}`,
+        text: `${name} 방향 ${fmt(dir.cx)} ${fmt(dir.cy)} ${fmt(dir.cz)}`,
+        tone: "eq",
+        hint: "절점에서 부재를 향한 방향코사인 lx, ly, lz입니다. 축력에 곱하면 가로·높이·깊이 성분이 됩니다.",
+      });
+      const comps = [
+        ["x", dir.cx, "가로 성분입니다. 축력에 방향코사인 lx를 곱했습니다."],
+        ["y", dir.cy, "높이 성분입니다. 축력에 방향코사인 ly를 곱했습니다."],
+        ["z", dir.cz, "깊이 성분입니다. 축력에 방향코사인 lz를 곱했습니다."],
+      ] as const;
+      for (const [axis, cosine, hint] of comps) {
+        lines.push({
+          text: `${name}${axis} = ${signed(axial)} × ${fmt(cosine)} = ${signed(axial * cosine)}`,
+          tone: "eq",
+          hint,
+        });
+      }
+      lines.push({
+        text: `${name}  ${signed(axial)}  ${word(axial)}`,
         tone: axial > 0.05 ? "tension" : axial < -0.05 ? "compression" : "zero",
       });
     }
@@ -414,9 +538,9 @@ function checkSteps(model: Model, loads: Load[], solved: Solved): SolutionStep[]
       focusNodeId: node.id,
       memberIds: ids,
       lines: [
-        { text: `ΣFx  ${fmt(fx)}`, tone: "eq" },
-        { text: `ΣFy  ${fmt(fy)}`, tone: "eq" },
-        { text: `ΣFz  ${fmt(fz)}`, tone: "eq" },
+        { text: `ΣFx  ${fmt(fx)}`, tone: "eq", hint: "부재력·하중·반력을 모두 더한 뒤 남은 가로 힘입니다. 0에 가까우면 이 절점은 가로로 평형입니다." },
+        { text: `ΣFy  ${fmt(fy)}`, tone: "eq", hint: "부재력·하중·반력을 모두 더한 뒤 남은 높이 힘입니다. 0에 가까우면 이 절점은 높이로 평형입니다." },
+        { text: `ΣFz  ${fmt(fz)}`, tone: "eq", hint: "부재력·하중·반력을 모두 더한 뒤 남은 깊이 힘입니다. 0에 가까우면 이 절점은 깊이로 평형입니다." },
         ...lines,
       ],
     });

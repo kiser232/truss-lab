@@ -2,10 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { nodeLabel } from "@/lib/analyze";
-import { signed } from "@/lib/format";
+import { fmt, signed } from "@/lib/format";
 import { materialById } from "@/lib/materials";
 import { clampZoom, quantize, snapStep } from "@/lib/view";
-import type { Analysis, Model, SupportType } from "@/lib/types";
+import type { Analysis, Model, SolutionLine, SupportType } from "@/lib/types";
 import { canTurn, supportAngle } from "@/lib/support";
 import type { Hit } from "./truss-board";
 import { RotateChip, VIEW_H, VIEW_W } from "./truss-board";
@@ -48,6 +48,229 @@ function groundAt(sx: number, sy: number, camera: Camera) {
   return { x: x1 * cosYaw + z1 * sinYaw, z: -x1 * sinYaw + z1 * cosYaw };
 }
 
+function screenArrowHead(x: number, y: number, dx: number, dy: number) {
+  const leftx = x - dx * 10 - dy * 5;
+  const lefty = y - dy * 10 + dx * 5;
+  const rightx = x - dx * 10 + dy * 5;
+  const righty = y - dy * 10 - dx * 5;
+  return `${x},${y} ${leftx},${lefty} ${rightx},${righty}`;
+}
+
+function SpaceForceDiagram({
+  model,
+  analysis,
+  camera,
+  kind,
+  nodeId,
+  focusMemberIds,
+}: {
+  model: Model;
+  analysis: Analysis;
+  camera: Camera;
+  kind: "reaction" | "joint";
+  nodeId?: number;
+  focusMemberIds?: number[];
+}) {
+  const [tip, setTip] = useState<number | null>(null);
+  type Arrow = {
+    sx: number;
+    sy: number;
+    ux: number;
+    uy: number;
+    mag: number;
+    flat: boolean;
+    label: string;
+    color: string;
+    strong: boolean;
+    formula: string;
+  };
+  const arrows: Arrow[] = [];
+  const zeros: { sx: number; sy: number; label: string }[] = [];
+  const stepLines: SolutionLine[] =
+    kind === "reaction"
+      ? analysis.steps.find((item) => item.kind === "reaction")?.lines ?? []
+      : analysis.steps.find((item) => item.kind === "joint" && item.focusNodeId === nodeId)?.lines ?? [];
+  const withLines = (formula: string, keys: string[]) => {
+    const extra = stepLines
+      .filter(
+        (line) =>
+          (line.text.startsWith("ΣF") || keys.some((key) => key.length > 1 && line.text.includes(key))) &&
+          !formula.includes(line.text),
+      )
+      .map((line) => line.text);
+    return [formula, ...extra].join("\n");
+  };
+  const push = (id: number, fx: number, fy: number, fz: number, label: string, color: string, strong: boolean, formula: string) => {
+    const mag = Math.hypot(fx, fy, fz);
+    if (mag < 0.05) return;
+    const node = model.nodes.find((item) => item.id === id);
+    if (!node) return;
+    const origin = project(node.x, node.y, node.z ?? 0, camera);
+    const tipPoint = project(node.x + fx / mag, node.y + fy / mag, (node.z ?? 0) + fz / mag, camera);
+    const dx = tipPoint.sx - origin.sx;
+    const dy = tipPoint.sy - origin.sy;
+    const span = Math.hypot(dx, dy);
+    const flat = span < 6;
+    arrows.push({
+      sx: origin.sx,
+      sy: origin.sy,
+      ux: flat ? 0 : dx / span,
+      uy: flat ? 0 : dy / span,
+      mag,
+      flat,
+      label,
+      color,
+      strong,
+      formula,
+    });
+  };
+  if (kind === "reaction") {
+    for (const load of model.loads) {
+      push(
+        load.nodeId,
+        load.fx,
+        load.fy,
+        load.fz ?? 0,
+        load.label ?? `${Math.round(Math.hypot(load.fx, load.fy, load.fz ?? 0))}`,
+        "#ff9f1a",
+        true,
+        `하중\n가로 ${signed(load.fx)}\n높이 ${signed(load.fy)}\n깊이 ${signed(load.fz ?? 0)}`,
+      );
+    }
+    for (const reaction of analysis.reactions) {
+      const tag = nodeLabel(model.nodes, reaction.nodeId);
+      push(
+        reaction.nodeId,
+        reaction.rx,
+        reaction.ry,
+        reaction.rz ?? 0,
+        "반력",
+        "#1f9d55",
+        true,
+        withLines(`${tag}x = ${signed(reaction.rx)}\n${tag}y = ${signed(reaction.ry)}\n${tag}z = ${signed(reaction.rz ?? 0)}`, [`${tag}x`, `${tag}y`, `${tag}z`]),
+      );
+    }
+  } else if (nodeId) {
+    for (const load of model.loads) {
+      if (load.nodeId !== nodeId) continue;
+      push(
+        load.nodeId,
+        load.fx,
+        load.fy,
+        load.fz ?? 0,
+        load.label ?? "하중",
+        "#ff9f1a",
+        true,
+        `하중\n가로 ${signed(load.fx)}\n높이 ${signed(load.fy)}\n깊이 ${signed(load.fz ?? 0)}`,
+      );
+    }
+    const reaction = analysis.reactions.find((item) => item.nodeId === nodeId);
+    if (reaction) {
+      const tag = nodeLabel(model.nodes, nodeId);
+      push(
+        nodeId,
+        reaction.rx,
+        reaction.ry,
+        reaction.rz ?? 0,
+        "반력",
+        "#1f9d55",
+        true,
+        withLines(`${tag}x = ${signed(reaction.rx)}\n${tag}y = ${signed(reaction.ry)}\n${tag}z = ${signed(reaction.rz ?? 0)}`, [`${tag}x`, `${tag}y`, `${tag}z`]),
+      );
+    }
+    const node = model.nodes.find((item) => item.id === nodeId);
+    for (const force of analysis.forces) {
+      if (!node || (force.i !== nodeId && force.j !== nodeId)) continue;
+      const other = model.nodes.find((item) => item.id === (force.i === nodeId ? force.j : force.i));
+      if (!other) continue;
+      const dx = other.x - node.x;
+      const dy = other.y - node.y;
+      const dz = (other.z ?? 0) - (node.z ?? 0);
+      const span = Math.hypot(dx, dy, dz) || 1;
+      const cx = dx / span;
+      const cy = dy / span;
+      const cz = dz / span;
+      const color = force.mode === "compression" ? "#ff5d73" : force.mode === "tension" ? "#4ea2ff" : "#94a3b8";
+      if (Math.abs(force.axial) < 0.05) {
+        const at = project(node.x + cx * 0.55, node.y + cy * 0.55, (node.z ?? 0) + cz * 0.55, camera);
+        zeros.push({ sx: at.sx, sy: at.sy, label: `${force.name} 0` });
+        continue;
+      }
+      const fx = force.axial * cx;
+      const fy = force.axial * cy;
+      const fz = force.axial * cz;
+      push(
+        nodeId,
+        fx,
+        fy,
+        fz,
+        `${force.name} ${signed(force.axial)}`,
+        color,
+        focusMemberIds?.includes(force.memberId) ?? false,
+        withLines(
+          `${force.name}x = ${signed(force.axial)} × ${fmt(cx)} = ${signed(fx)}\n${force.name}y = ${signed(force.axial)} × ${fmt(cy)} = ${signed(fy)}\n${force.name}z = ${signed(force.axial)} × ${fmt(cz)} = ${signed(fz)}`,
+          [force.name],
+        ),
+      );
+    }
+  }
+  const max = Math.max(1, ...arrows.map((arrow) => arrow.mag));
+  return (
+    <g>
+      {arrows.map((arrow, index) => {
+        const length = 24 + 58 * (arrow.mag / max);
+        const x1 = arrow.sx + arrow.ux * 18;
+        const y1 = arrow.sy + arrow.uy * 18;
+        const x2 = arrow.flat ? arrow.sx : arrow.sx + arrow.ux * (18 + length);
+        const y2 = arrow.flat ? arrow.sy : arrow.sy + arrow.uy * (18 + length);
+        const lines = arrow.formula.split("\n");
+        const boxW = Math.min(VIEW_W - 16, Math.max(168, ...lines.map((line) => line.length * 7.6)) + 16);
+        const boxH = lines.length * 16 + 12;
+        const boxX = Math.min(Math.max(8, x2 + 10), VIEW_W - boxW - 8);
+        const boxY = Math.min(Math.max(8, y2 - boxH / 2), VIEW_H - boxH - 8);
+        const labelX = arrow.flat ? arrow.sx + 16 : x2 + arrow.ux * 12;
+        const labelY = arrow.flat ? arrow.sy - 14 : y2 + arrow.uy * 12;
+        return (
+          <g key={`${arrow.label}-${index}`} onPointerEnter={() => setTip(index)} onPointerLeave={() => setTip(null)}>
+            {arrow.flat ? (
+              <circle cx={arrow.sx} cy={arrow.sy} r="11" fill="none" stroke={arrow.color} strokeWidth={tip === index ? 4 : 2.5} />
+            ) : (
+              <>
+                <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="transparent" strokeWidth="16" />
+                <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={arrow.color} strokeWidth={tip === index ? 6 : arrow.strong ? 4 : 2.5} strokeLinecap="round" />
+                <polygon points={screenArrowHead(x2, y2, arrow.ux, arrow.uy)} fill={arrow.color} />
+              </>
+            )}
+            <text x={labelX} y={labelY} textAnchor="middle" fontSize="12" fontWeight="800" fill={arrow.color} stroke="#172033" strokeWidth="3" paintOrder="stroke">
+              {arrow.label}
+            </text>
+            {tip === index ? (
+              <g>
+                <rect x={boxX} y={boxY} width={boxW} height={boxH} rx="8" fill="white" stroke={arrow.color} strokeWidth="1.5" />
+                <text x={boxX + 8} y={boxY + 18} fontSize="12" fontWeight="700" fill="#172033">
+                  {lines.map((line, lineIndex) => (
+                    <tspan key={`${line}-${lineIndex}`} x={boxX + 8} dy={lineIndex === 0 ? 0 : 16}>
+                      {line}
+                    </tspan>
+                  ))}
+                </text>
+              </g>
+            ) : null}
+          </g>
+        );
+      })}
+      {zeros.map((item) => (
+        <text key={item.label} x={item.sx} y={item.sy} textAnchor="middle" fontSize="11" fontWeight="800" fill="#94a3b8" stroke="#172033" strokeWidth="3" paintOrder="stroke">
+          {item.label}
+        </text>
+      ))}
+      <text x="24" y="22" fontSize="12" fontWeight="800" fill="#172033">
+        {kind === "reaction" ? "주황 하중 · 초록 반력. 화살표는 가로·높이·깊이로 구조에 작용하는 힘입니다." : "화살표는 이 절점에 작용하는 힘입니다. 파랑 인장, 빨강 압축, 초록 반력, 주황 하중."}
+      </text>
+    </g>
+  );
+}
+
 function snapGround(point: { x: number; z: number } | null, zoom: number) {
   if (!point) return null;
   const step = snapStep(zoom);
@@ -74,6 +297,7 @@ export function SpaceBoard({
   placeY = null,
   focusNodeId,
   focusMemberIds,
+  focusKind,
   onLeft,
   onRight,
   onRotate,
@@ -86,6 +310,7 @@ export function SpaceBoard({
   placeY?: number | null;
   focusNodeId?: number;
   focusMemberIds?: number[];
+  focusKind?: "reaction" | "joint" | "note";
   onLeft: (hit: Hit) => void;
   onRight: (hit: Hit, clientX: number, clientY: number) => void;
   onRotate?: (nodeId: number) => void;
@@ -244,6 +469,7 @@ export function SpaceBoard({
   for (let z = quantize(Math.ceil(minZ / lineStep) * lineStep, lineStep); z <= maxZ + 1e-6; z = quantize(z + lineStep, lineStep)) zLines.push(z);
   const pending = model.nodes.find((node) => node.id === pendingId);
   const showForces = analysis && analysis.status !== "unstable" && analysis.status !== "invalid" && analysis.status !== "empty";
+  const showVectors = Boolean(showForces && analysis && (focusKind === "reaction" || focusKind === "joint"));
 
   return (
     <div className={`board-shell ${compact ? "compact" : ""}`}>
@@ -383,7 +609,7 @@ export function SpaceBoard({
             </g>
           );
         })}
-        {model.loads.map((load) => {
+        {showVectors ? null : model.loads.map((load) => {
           const node = model.nodes.find((item) => item.id === load.nodeId);
           if (!node) return null;
           const mag = Math.hypot(load.fx, load.fy, load.fz ?? 0);
@@ -434,6 +660,16 @@ export function SpaceBoard({
               </g>
             );
           })}
+        {showVectors && analysis ? (
+          <SpaceForceDiagram
+            model={model}
+            analysis={analysis}
+            camera={camera}
+            kind={focusKind === "joint" ? "joint" : "reaction"}
+            nodeId={focusNodeId}
+            focusMemberIds={focusMemberIds}
+          />
+        ) : null}
         {onRotate && hoverSupport !== null
           ? model.supports
               .filter((support) => support.nodeId === hoverSupport && canTurn(support.type))

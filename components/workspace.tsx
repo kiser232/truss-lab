@@ -748,6 +748,7 @@ export function Workspace({
           placeY={tool === "node" ? Math.min(16, Math.max(0, quantize(Number(height) || 0, 0.05))) : null}
           focusNodeId={focusNodeId}
           focusMemberIds={focusMemberIds}
+          focusKind={focusKind}
           onLeft={onLeft}
           onRight={onRight}
           onRotate={readOnly || lockSupports ? undefined : turnSupport}
