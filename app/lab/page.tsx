@@ -94,6 +94,9 @@ export default function LabPage() {
           </button>
         ))}
       </div>
+      <p className="note" style={{ marginTop: 0 }}>
+        프랫과 하우는 사재가 한쪽 방향으로만 그려집니다. 반대 방향도 만들려면 선택으로 절점을 묶어 우클릭한 뒤 좌우대칭을 고르고, 기준이 될 세로선을 누르세요.
+      </p>
       <CoachNote model={model} analysis={analysis} />
       <div className="lab-grid">
         <Workspace
