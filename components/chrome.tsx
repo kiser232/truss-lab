@@ -8,6 +8,7 @@ const LINKS = [
   { href: "/guide", label: "학습 가이드" },
   { href: "/past", label: "기출" },
   { href: "/board", label: "게시판" },
+  { href: "/makers", label: "제작자" },
   { href: "/easier", label: "구조역학을 더 쉽게" },
 ];
 
@@ -32,7 +33,7 @@ export function Header() {
       <nav className="nav">
         {LINKS.map((link, index) => (
           <span key={link.href} style={{ display: "contents" }}>
-            {index === 4 ? <i className="split" /> : null}
+            {link.href === "/easier" ? <i className="split" /> : null}
             <Link href={link.href} className={isCurrent(path, link.href) ? "active" : ""}>
               {link.label}
             </Link>
