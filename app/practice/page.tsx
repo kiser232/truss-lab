@@ -32,6 +32,7 @@ export default function PracticePage() {
   const [stageId, setStageId] = useState<number | null>(null);
   const [storyOpen, setStoryOpen] = useState(false);
   const [cue, setCue] = useState(0);
+  const [failOpen, setFailOpen] = useState(false);
   const [designs, setDesigns] = useState<Record<number, Model>>({});
   const [grades, setGrades] = useState<Record<number, Grade | null>>({});
   const [tab, setTab] = useState<"mine" | "example">("mine");
@@ -63,6 +64,7 @@ export default function PracticePage() {
     setBrush(next.materials === "contest" ? "paper" : "wood");
     setStoryOpen(true);
     setCue(0);
+    setFailOpen(false);
   }
 
   function test() {
@@ -72,6 +74,7 @@ export default function PracticePage() {
     setTab("mine");
     setStep(null);
     setCue((value) => value + 1);
+    setFailOpen(!result.passed);
     if (mission.contest && result.passed && result.score > best) {
       window.localStorage.setItem("truss-lab-best", String(result.score));
       window.dispatchEvent(new Event("truss-best"));
@@ -157,7 +160,7 @@ export default function PracticePage() {
           {mission.contest && best > 0 ? <p className="note">최고 {best.toFixed(2)}</p> : null}
           <div className="row-tools" style={{ marginTop: 12 }}>
             <button type="button" className="primary-btn" onClick={test}>시험</button>
-            <button type="button" className="quiet-btn" onClick={() => { setDesigns((prev) => ({ ...prev, [mission.id]: blankMissionModel(mission) })); setGrades((prev) => ({ ...prev, [mission.id]: null })); setTab("mine"); }}>
+            <button type="button" className="quiet-btn" onClick={() => { setDesigns((prev) => ({ ...prev, [mission.id]: blankMissionModel(mission) })); setGrades((prev) => ({ ...prev, [mission.id]: null })); setFailOpen(false); setTab("mine"); }}>
               다시
             </button>
             <button type="button" className={`quiet-btn ${tab === "example" ? "tool on" : ""}`} onClick={() => { setTab(tab === "example" ? "mine" : "example"); setStep(null); }}>
@@ -190,6 +193,7 @@ export default function PracticePage() {
             if (tab === "example") return;
             setDesigns((prev) => ({ ...prev, [mission.id]: { ...next, supports: mission.supports } }));
             setGrades((prev) => ({ ...prev, [mission.id]: null }));
+            setFailOpen(false);
             setStep(null);
           }}
           materials={materials}
@@ -226,6 +230,26 @@ export default function PracticePage() {
           placeholder="시험하면 축력과 절점 순서가 나옵니다."
         />
       </div>
+      {failOpen && !storyOpen && mineGrade && !mineGrade.passed ? (
+        <div className="story-back" onClick={() => setFailOpen(false)}>
+          <div className="story-card" onClick={(event) => event.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="fail-title">
+            <p className="kicker">FAIL</p>
+            <h2 id="fail-title" style={{ margin: "4px 0 8px" }}>미션에 실패했습니다</h2>
+            <p style={{ marginTop: 0, lineHeight: 1.6, fontWeight: 700 }}>
+              {mineGrade.title} · {mineGrade.reason}
+            </p>
+            {mineGrade.title === "파괴" && mineGrade.governing
+              ? (failureStories(mineGrade.governing).length > 0
+                  ? failureStories(mineGrade.governing)
+                  : ["부재가 파괴되었습니다. 걸린 힘이 재료가 버틸 수 있는 한도를 넘었습니다."]
+                ).map((text) => (
+                  <p key={text} style={{ marginTop: 0, lineHeight: 1.6 }}>{text}</p>
+                ))
+              : null}
+            <button type="button" className="primary-btn" onClick={() => setFailOpen(false)}>확인</button>
+          </div>
+        </div>
+      ) : null}
       {storyOpen ? (
         <div className="story-back" onClick={() => setStoryOpen(false)}>
           <div className="story-card" onClick={(event) => event.stopPropagation()} role="dialog" aria-modal="true">
