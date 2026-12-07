@@ -8,7 +8,7 @@ import { clampZoom, quantize, snapStep } from "@/lib/view";
 import type { Analysis, Model, SolutionLine, SupportType } from "@/lib/types";
 import { canTurn, supportAngle } from "@/lib/support";
 import type { Hit } from "./truss-board";
-import { RotateChip, VIEW_H, VIEW_W } from "./truss-board";
+import { RotateChip, useCueClock, VIEW_H, VIEW_W } from "./truss-board";
 import { BrokenMember } from "./broken-member";
 import { ZoomBar } from "./zoom-bar";
 
@@ -271,6 +271,30 @@ function SpaceForceDiagram({
   );
 }
 
+function LanternCue({
+  model,
+  camera,
+  onDone,
+}: {
+  model: Model;
+  camera: Camera;
+  onDone?: () => void;
+}) {
+  const elapsed = useCueClock(1100, onDone);
+  if (model.nodes.length === 0) return null;
+  const apex = model.nodes.reduce((best, node) => (node.y > best.y ? node : best));
+  const drop = 1.6 * (1 - Math.min(1, elapsed / 1100));
+  const point = project(apex.x, apex.y + drop, apex.z ?? 0, camera);
+  return (
+    <g pointerEvents="none" transform={`translate(${point.sx} ${point.sy}) scale(${camera.zoom})`}>
+      <rect x="-18" y="-26" width="36" height="22" rx="11" fill="#f59e0b" />
+      <text y="-11" textAnchor="middle" fontSize="11" fontWeight="800" fill="#172033">
+        등불
+      </text>
+    </g>
+  );
+}
+
 function snapGround(point: { x: number; z: number } | null, zoom: number) {
   if (!point) return null;
   const step = snapStep(zoom);
@@ -298,6 +322,9 @@ export function SpaceBoard({
   focusNodeId,
   focusMemberIds,
   focusKind,
+  lantern = false,
+  cueKey = 0,
+  onCueDone,
   onLeft,
   onRight,
   onRotate,
@@ -311,6 +338,9 @@ export function SpaceBoard({
   focusNodeId?: number;
   focusMemberIds?: number[];
   focusKind?: "reaction" | "joint" | "note";
+  lantern?: boolean;
+  cueKey?: number;
+  onCueDone?: () => void;
   onLeft: (hit: Hit) => void;
   onRight: (hit: Hit, clientX: number, clientY: number) => void;
   onRotate?: (nodeId: number) => void;
@@ -660,6 +690,7 @@ export function SpaceBoard({
               </g>
             );
           })}
+        {lantern ? <LanternCue key={cueKey} model={model} camera={camera} onDone={onCueDone} /> : null}
         {showVectors && analysis ? (
           <SpaceForceDiagram
             model={model}

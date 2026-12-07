@@ -62,6 +62,7 @@ export function Workspace({
   onSpace,
   cue = null,
   cueKey = 0,
+  onCueDone,
   links = [],
 }: {
   model: Model;
@@ -82,8 +83,9 @@ export function Workspace({
   onMaterial?: (id: string) => void;
   space?: boolean;
   onSpace?: (next: boolean) => void;
-  cue?: "rock" | "walk" | "car" | "book" | "kids" | null;
+  cue?: "rock" | "walk" | "car" | "book" | "kids" | "lantern" | null;
   cueKey?: number;
+  onCueDone?: () => void;
   links?: { i: number; j: number }[];
 }) {
   const [tool, setTool] = useState<Tool>(space ? "node" : tools.includes("member") ? "member" : tools[0]);
@@ -749,6 +751,9 @@ export function Workspace({
           focusNodeId={focusNodeId}
           focusMemberIds={focusMemberIds}
           focusKind={focusKind}
+          lantern={cue === "lantern"}
+          cueKey={cueKey}
+          onCueDone={onCueDone}
           onLeft={onLeft}
           onRight={onRight}
           onRotate={readOnly || lockSupports ? undefined : turnSupport}
@@ -769,8 +774,9 @@ export function Workspace({
           onRight={onRight}
           onMove={(point: WorldPoint | null) => setCursor(point ? { x: point.x, y: point.y } : null)}
           onRotate={readOnly || lockSupports ? undefined : turnSupport}
-          cue={cue}
+          cue={cue && cue !== "lantern" ? cue : null}
           cueKey={cueKey}
+          onCueDone={onCueDone}
           links={links}
           groupNodeIds={group}
           axisPick={axisPick}

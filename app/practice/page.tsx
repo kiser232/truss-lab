@@ -207,11 +207,11 @@ export default function PracticePage() {
           materialId={brush}
           onMaterial={setBrush}
           space={Boolean(mission.space)}
-          cue={cue > 0 && !mission.space ? cueOf(mission) : null}
+          cue={cue > 0 ? (mission.space ? "lantern" : cueOf(mission)) : null}
           cueKey={cue}
+          onCueDone={() => setCue(0)}
           links={openDeckLinks(mission, shown)}
         />
-        {mission.space && cue > 0 ? <div key={cue} className="lantern-fall" aria-hidden>등불</div> : null}
         </div>
 
         <SolutionPanel

@@ -578,64 +578,95 @@ function arrowHead(x: number, y: number, dx: number, dy: number) {
   return `${x},${y} ${leftx},${lefty} ${rightx},${righty}`;
 }
 
+export function useCueClock(durationMs: number, onDone?: () => void) {
+  const [elapsed, setElapsed] = useState(0);
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    const start = performance.now();
+    let frame = 0;
+    const tick = (time: number) => {
+      const next = time - start;
+      if (next >= durationMs) {
+        setElapsed(durationMs);
+        return;
+      }
+      setElapsed(next);
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    const timer = window.setTimeout(() => done.current?.(), durationMs + 500);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [durationMs]);
+  return elapsed;
+}
+
 function StageCue({
   cue,
   model,
   loads,
   cam,
+  onDone,
 }: {
   cue: "rock" | "walk" | "car" | "book" | "kids";
   model: Model;
   loads: Load[];
   cam: Camera;
+  onDone?: () => void;
 }) {
+  const travel = cue === "car" ? 2600 : cue === "rock" || cue === "book" ? 900 : 3200;
+  const duration = cue === "kids" ? 1400 + travel : travel;
+  const elapsed = useCueClock(duration, onDone);
   if (cue === "car" || cue === "walk" || cue === "kids") {
     const xs = model.nodes.map((node) => node.x);
     const y = Math.min(...model.nodes.map((node) => node.y));
-    const from = toScreen(Math.min(...xs), y, cam);
-    const to = toScreen(Math.max(...xs), y, cam);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
     const people = cue === "kids" ? [0, 0.7, 1.4] : [0];
     return (
-      <g>
-        {people.map((delay) => (
-          <g key={delay}>
-            <animateTransform attributeName="transform" type="translate" from={`${from.sx - delay * 36} ${from.sy - 28}`} to={`${to.sx} ${to.sy - 28}`} begin={`${delay}s`} dur={cue === "car" ? "2.6s" : "3.2s"} fill="freeze" />
-            {cue === "car" ? (
-              <g>
-                <rect x="-22" y="-12" width="44" height="16" rx="4" fill="#172033" />
-                <circle cx="-12" cy="6" r="4" fill="#ef8a24" />
-                <circle cx="12" cy="6" r="4" fill="#ef8a24" />
-              </g>
-            ) : (
-              <g>
-                <circle cy="-18" r="6" fill={cue === "kids" ? "#f59e0b" : "#2f6bff"} />
-                <line y1="-12" y2="6" stroke="#172033" strokeWidth="3" />
-                <line y1="6" x2="-8" y2="16" stroke="#172033" strokeWidth="3" />
-                <line y1="6" x2="8" y2="16" stroke="#172033" strokeWidth="3" />
-              </g>
-            )}
-          </g>
-        ))}
+      <g pointerEvents="none">
+        {people.map((delay) => {
+          const start = delay * 1000;
+          if (elapsed < start) return null;
+          const t = Math.min(1, (elapsed - start) / travel);
+          const point = toScreen(minX + (maxX - minX) * t, y, cam);
+          return (
+            <g key={delay} transform={`translate(${point.sx} ${point.sy}) scale(${cam.zoom})`}>
+              {cue === "car" ? (
+                <g>
+                  <rect x="-22" y="-18" width="44" height="16" rx="4" fill="#172033" />
+                  <circle cx="-12" cy="0" r="4" fill="#ef8a24" />
+                  <circle cx="12" cy="0" r="4" fill="#ef8a24" />
+                </g>
+              ) : (
+                <g>
+                  <circle cy="-34" r="6" fill={cue === "kids" ? "#f59e0b" : "#2f6bff"} />
+                  <line y1="-28" y2="-10" stroke="#172033" strokeWidth="3" />
+                  <line y1="-10" x2="-8" stroke="#172033" strokeWidth="3" />
+                  <line y1="-10" x2="8" stroke="#172033" strokeWidth="3" />
+                </g>
+              )}
+            </g>
+          );
+        })}
       </g>
     );
   }
   const targets = (loads.length ? loads : model.loads)
     .map((load) => model.nodes.find((node) => node.id === load.nodeId))
     .filter((node): node is NonNullable<typeof node> => Boolean(node));
+  const t = Math.min(1, elapsed / travel);
+  const lift = 1.32 * (1 - t) + 0.26 * t;
   return (
-    <g>
+    <g pointerEvents="none">
       {targets.map((node) => {
-        const point = toScreen(node.x, node.y, cam);
+        const point = toScreen(node.x, node.y + lift, cam);
         return (
-          <g key={node.id}>
-            <g>
-              <animateTransform attributeName="transform" type="translate" from={`${point.sx} ${point.sy - 90}`} to={`${point.sx} ${point.sy - 18}`} dur="0.9s" fill="freeze" />
-              {cue === "book" ? (
-                <rect x="-10" y="-14" width="20" height="14" rx="2" fill="#b45309" />
-              ) : (
-                <circle r="9" fill="#57534e" />
-              )}
-            </g>
+          <g key={node.id} transform={`translate(${point.sx} ${point.sy}) scale(${cam.zoom})`}>
+            {cue === "book" ? <rect x="-10" y="-14" width="20" height="14" rx="2" fill="#b45309" /> : <circle r="9" fill="#57534e" />}
           </g>
         );
       })}
@@ -661,6 +692,7 @@ export function TrussBoard({
   onRotate,
   cue = null,
   cueKey = 0,
+  onCueDone,
   links = [],
   groupNodeIds = [],
   axisPick = false,
@@ -686,6 +718,7 @@ export function TrussBoard({
   onRotate?: (nodeId: number) => void;
   cue?: "rock" | "walk" | "car" | "book" | "kids" | null;
   cueKey?: number;
+  onCueDone?: () => void;
   links?: { i: number; j: number }[];
   groupNodeIds?: number[];
   axisPick?: boolean;
@@ -1098,7 +1131,7 @@ export function TrussBoard({
           const p = toScreen(node.x, node.y, cam);
           return <LoadArrow key={`l${load.nodeId}-${index}`} load={load} sx={p.sx} sy={p.sy} outline={hover?.kind === "load" && hover.id === load.nodeId} />;
         })}
-        {cue ? <StageCue key={cueKey} cue={cue} model={model} loads={drawnLoads} cam={cam} /> : null}
+        {cue ? <StageCue key={cueKey} cue={cue} model={model} loads={drawnLoads} cam={cam} onDone={onCueDone} /> : null}
 
         {snapMark
           ? snapMark.guides.map((guide, index) => {
